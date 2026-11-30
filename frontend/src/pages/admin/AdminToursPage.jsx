@@ -634,13 +634,14 @@ function TourFormModal({ tour, categories, destinations, guides = [], isAdmin, c
 }
 
 /* ─── Modal Tiến độ đoàn & Danh sách khách đặt ────────────── */
-function TourManifestModal({ tourId, isAdmin, onClose, onShowToast, onAlertSent }) {
-  const [data, setData]         = useState(null);
-  const [loading, setLoading]   = useState(true);
-  const [error, setError]       = useState('');
-  const [copied, setCopied]     = useState(false);
-  const [alerting, setAlerting] = useState(false);
+function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, onShowToast, onAlertSent }) {
+  const [data, setData]               = useState(null);
+  const [loading, setLoading]         = useState(true);
+  const [error, setError]             = useState('');
+  const [copied, setCopied]           = useState(false);
+  const [alerting, setAlerting]       = useState(false);
   const [salePercent, setSalePercent] = useState(20);
+  const [selectedTab, setSelectedTab] = useState(defaultTab);
 
   useEffect(() => {
     if (!tourId) return;
@@ -649,20 +650,45 @@ function TourManifestModal({ tourId, isAdmin, onClose, onShowToast, onAlertSent 
     adminTourAPI.getManifest(tourId)
       .then(res => {
         setData(res.data);
+        const deps = res.data?.departures || [];
+        const hasHistory = (res.data?.history?.bookings_count || 0) > 0;
+        if (defaultTab === 'history' && hasHistory) {
+          setSelectedTab('history');
+        } else {
+          setSelectedTab(deps.length > 0 ? deps[0].date : 'upcoming');
+        }
         if (res.data?.tour?.sale_percent > 0) {
           setSalePercent(res.data.tour.sale_percent);
         }
       })
       .catch(() => setError('Không thể tải tiến độ đoàn và danh sách khách.'))
       .finally(() => setLoading(false));
-  }, [tourId]);
+  }, [tourId, defaultTab]);
 
   if (!tourId) return null;
+
+  const departures    = data?.departures || [];
+  const history       = data?.history || { total_guests: 0, bookings_count: 0, bookings: [] };
+  const isHistoryTab  = selectedTab === 'history';
+  const activeDep     = !isHistoryTab
+    ? (departures.find((d) => d.date === selectedTab) || departures[0] || null)
+    : null;
+
+  const viewTarget      = activeDep ? activeDep.target_participants : (data?.tour?.target_participants || 20);
+  const viewBooked      = activeDep ? activeDep.total_booked_guests : (data?.tour?.total_booked_guests || 0);
+  const viewConfirmed   = activeDep ? activeDep.confirmed_guests : (data?.tour?.confirmed_guests || 0);
+  const viewPending     = activeDep ? activeDep.pending_guests : (data?.tour?.pending_guests || 0);
+  const viewRemaining   = activeDep ? activeDep.remaining_needed : (data?.tour?.remaining_needed ?? viewTarget);
+  const viewFillRate    = activeDep ? activeDep.fill_rate : (data?.tour?.fill_rate || 0);
+  const viewHasShortage = activeDep ? activeDep.has_shortage : (data?.tour?.has_shortage ?? true);
+  const viewBookings    = isHistoryTab ? history.bookings : (activeDep ? activeDep.bookings : []);
+  const viewGuestsSum   = isHistoryTab ? history.total_guests : viewBooked;
 
   const handleCopySaleMsg = () => {
     if (!data?.tour) return;
     const t = data.tour;
-    const msg = `Chào phòng Sale, Tour "${t.name}" (#${t.id}) hiện mới có ${t.total_booked_guests}/${t.target_participants} khách (còn thiếu ${t.remaining_needed} khách). Nhờ Sale hỗ trợ đẩy mạnh tư vấn chốt khách giúp đoàn nhé! Cảm ơn mọi người!`;
+    const dateText = activeDep ? ` (đợt khởi hành ${activeDep.date_display})` : '';
+    const msg = `Chào phòng Sale, Tour "${t.name}" (#${t.id})${dateText} hiện mới có ${viewBooked}/${viewTarget} khách (còn thiếu ${viewRemaining} khách). Nhờ Sale hỗ trợ đẩy mạnh tư vấn chốt khách giúp đoàn nhé! Cảm ơn mọi người!`;
     navigator.clipboard.writeText(msg).then(() => {
       setCopied(true);
       onShowToast?.('📋 Đã sao chép tin nhắn báo Sale vào clipboard!');
@@ -674,7 +700,8 @@ function TourManifestModal({ tourId, isAdmin, onClose, onShowToast, onAlertSent 
     if (!tourId || alerting) return;
     setAlerting(true);
     try {
-      const res = await adminTourAPI.alertSale(tourId);
+      const payload = activeDep ? { travel_date: activeDep.date } : {};
+      const res = await adminTourAPI.alertSale(tourId, payload);
       playDingSound();
       setData((prev) => ({
         ...prev,
@@ -787,266 +814,332 @@ function TourManifestModal({ tourId, isAdmin, onClose, onShowToast, onAlertSent 
           </div>
         ) : data?.tour && (
           <div style={{ padding: '0 1.5rem 1.5rem' }}>
-            {/* 4 Thống kê chính */}
-            <div className="atm-manifest-summary">
-              <div className="atm-manifest-stat">
-                <div className="atm-manifest-stat-val" style={{ color: '#4f46e5' }}>
-                  {data.tour.target_participants}
-                </div>
-                <div className="atm-manifest-stat-label">🎯 Khách tiêu chuẩn</div>
-              </div>
+            {/* Thanh chọn Đợt khởi hành (tách riêng từng ngày đi & Lịch sử) */}
+            <div className="atm-dep-tabs">
+              {departures.length > 0 ? (
+                departures.map((dep) => {
+                  const isActive = !isHistoryTab && activeDep?.date === dep.date;
+                  return (
+                    <button
+                      key={dep.date}
+                      type="button"
+                      className={`atm-dep-tab ${isActive ? 'active' : ''}`}
+                      onClick={() => setSelectedTab(dep.date)}
+                    >
+                      <span>📅 {dep.date_display}</span>
+                      <span className={`atm-dep-tab-badge ${dep.has_shortage ? 'shortage' : 'full'}`}>
+                        {dep.total_booked_guests}/{dep.target_participants}
+                      </span>
+                    </button>
+                  );
+                })
+              ) : (
+                <button
+                  type="button"
+                  className={`atm-dep-tab ${!isHistoryTab ? 'active' : ''}`}
+                  onClick={() => setSelectedTab('upcoming')}
+                >
+                  <span>📅 Sắp khởi hành</span>
+                  <span className="atm-dep-tab-badge shortage">0/{data.tour.target_participants}</span>
+                </button>
+              )}
 
-              <div className="atm-manifest-stat">
-                <div className="atm-manifest-stat-val" style={{ color: '#0ea5e9' }}>
-                  {data.tour.total_booked_guests}
-                </div>
-                <div className="atm-manifest-stat-label">👥 Khách đã đặt</div>
-              </div>
-
-              <div className="atm-manifest-stat">
-                <div className="atm-manifest-stat-val" style={{ color: data.tour.remaining_needed > 0 ? '#ea580c' : '#10b981' }}>
-                  {data.tour.remaining_needed}
-                </div>
-                <div className="atm-manifest-stat-label">
-                  {data.tour.remaining_needed > 0 ? '⚠️ Còn thiếu' : '✅ Đủ đoàn'}
-                </div>
-              </div>
-
-              <div className="atm-manifest-stat">
-                <div className="atm-manifest-stat-val" style={{ color: '#8b5cf6' }}>
-                  {data.tour.fill_rate}%
-                </div>
-                <div className="atm-manifest-stat-label">📊 Tỉ lệ lấp đầy</div>
-              </div>
+              {history.bookings_count > 0 && (
+                <button
+                  type="button"
+                  className={`atm-dep-tab history ${isHistoryTab ? 'active' : ''}`}
+                  onClick={() => setSelectedTab('history')}
+                >
+                  <span>📜 Lịch sử đã đi</span>
+                  <span className="atm-dep-tab-badge history">{history.total_guests} khách</span>
+                </button>
+              )}
             </div>
 
-            {/* Thanh tiến độ */}
-            <div style={{ marginBottom: '1.25rem' }}>
-              <div className="atp-progress-track" style={{ height: 10 }}>
-                <div
-                  className={`atp-progress-fill ${data.tour.has_shortage ? 'shortage' : 'ready'}`}
-                  style={{ width: `${data.tour.fill_rate}%` }}
-                />
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#64748b', marginTop: 4 }}>
-                <span>Đã xác nhận: <strong>{data.tour.confirmed_guests}</strong> · Chờ xác nhận: <strong>{data.tour.pending_guests}</strong></span>
-                <span>Chỉ tiêu đoàn: <strong>{data.tour.target_participants} khách</strong></span>
-              </div>
-            </div>
-
-            {/* Cảnh báo tiến độ & Báo Sale / Flash Sale */}
-            {data.tour.has_shortage ? (
-              <div className="atm-alert-box shortage">
-                <span className="atm-alert-icon">⚠️</span>
-                <div className="atm-alert-content">
-                  <div className="atm-alert-title">
-                    Đoàn đang thiếu {data.tour.remaining_needed} khách để khởi hành đúng chỉ tiêu
+            {isHistoryTab ? (
+              <div className="atm-history-banner">
+                <span>📜</span>
+                <div>
+                  <strong>Lịch sử các đoàn đã khởi hành / hoàn thành</strong>
+                  <div>
+                    Tổng <strong>{history.total_guests} khách</strong> ({history.bookings_count} đơn). Các đơn này đã qua ngày đi nên không cộng vào tiến độ lấp đầy hay chỉ tiêu gom khách của các đợt sắp tới.
                   </div>
-                  <div className="atm-alert-desc">
-                    Hiện mới có <strong>{data.tour.total_booked_guests} / {data.tour.target_participants} khách</strong> đặt tour.
-                    {!isAdmin ? (
-                      ' Hướng dẫn viên hãy gửi đề xuất để phòng Sale và Admin kịp thời hỗ trợ đẩy mạnh tư vấn gom khách chốt đoàn.'
-                    ) : (
-                      ' Quản trị viên có thể kích hoạt chương trình Flash Sale giảm giá ngoài Trang chủ & Danh sách Tour để kích cầu gom khách.'
-                    )}
-                  </div>
-
-                  {/* Phân quyền rõ ràng: HDV (Báo Sale) vs Admin (Công cụ Flash Sale kích cầu) */}
-                  {!isAdmin ? (
-                    <div className="atm-alert-actions-group">
-                      {data.tour.last_sale_alert_at ? (
-                        <div className="atm-alert-sent-wrapper">
-                          <button
-                            type="button"
-                            className="atm-btn-alert-success"
-                            disabled
-                            title="Đề xuất đã được gửi đến phòng Sale và Admin"
-                          >
-                            ✅ Đã gửi đề xuất Sale {data.tour.last_sale_alert_display ? `(Lúc ${data.tour.last_sale_alert_display})` : ''}
-                          </button>
-                          <button
-                            type="button"
-                            className="atm-btn-resend-alert"
-                            onClick={handleAlertSale}
-                            disabled={alerting}
-                            title="Gửi nhắc lại nếu cần hỗ trợ gấp hơn"
-                          >
-                            {alerting ? '⏳ Đang gửi...' : '🔄 Gửi nhắc lại Sale'}
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          className="atm-btn-alert-sale"
-                          onClick={handleAlertSale}
-                          disabled={alerting}
-                          title="Bấm để gửi chuông báo ngay tới phòng Sale và Admin"
-                        >
-                          {alerting ? '⏳ Đang gửi đề xuất...' : '🚨 Báo phòng Sale & Đề xuất giảm giá'}
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        className="atm-btn-copy-sale"
-                        onClick={handleCopySaleMsg}
-                        title="Sao chép tin nhắn để gửi Zalo / Telegram nội bộ"
-                      >
-                        {copied ? '✅ Đã copy tin nhắn!' : '📋 Copy tin nhắn Zalo/Telegram'}
-                      </button>
-                    </div>
-                  ) : (
-                    /* Admin Flash Sale Tool */
-                    <div className="atm-admin-sale-tool">
-                      {data.tour.last_sale_alert_at && (
-                        <div className="atm-admin-hdv-note">
-                          📢 Hướng dẫn viên đã gửi đề xuất hỗ trợ gom khách lúc: <strong>{data.tour.last_sale_alert_display}</strong>
-                        </div>
-                      )}
-
-                      <div className="atm-sale-controls">
-                        <div className="atm-sale-percent-selector">
-                          <span className="atm-sale-label">⚡ Mức giảm Flash Sale:</span>
-                          <div className="atm-sale-preset-group">
-                            {[10, 15, 20, 25, 30].map((p) => (
-                              <button
-                                key={p}
-                                type="button"
-                                className={`atm-sale-preset-btn ${salePercent === p ? 'active' : ''}`}
-                                onClick={() => setSalePercent(p)}
-                              >
-                                -{p}%
-                              </button>
-                            ))}
-                            <div className="atm-sale-custom-input">
-                              <input
-                                type="number"
-                                min="5"
-                                max="90"
-                                value={salePercent}
-                                onChange={(e) => setSalePercent(Math.max(5, Math.min(90, Number(e.target.value) || 0)))}
-                              />
-                              <span>%</span>
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Preview giá tiền */}
-                        <div className="atm-sale-price-preview">
-                          <div className="atm-spp-item">
-                            <span>Giá gốc:</span>
-                            <del>{fmtVND(data.tour.price_adult)}</del>
-                          </div>
-                          <div className="atm-spp-arrow">➔</div>
-                          <div className="atm-spp-item">
-                            <span>Giá sau Sale (-{salePercent}%):</span>
-                            <strong style={{ color: '#dc2626', fontSize: '1.05rem' }}>
-                              {fmtVND(Math.round(data.tour.price_adult * (100 - salePercent) / 100))}
-                            </strong>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Nút hành động của Admin */}
-                      <div className="atm-sale-actions">
-                        {data.tour.is_priority_sale && data.tour.sale_percent > 0 ? (
-                          <div className="atm-sale-active-group">
-                            <span className="atm-sale-status-badge">
-                              🔥 Đang Flash Sale {data.tour.sale_percent}% ngoài Public
-                            </span>
-                            <button
-                              type="button"
-                              className="atm-btn-activate-sale"
-                              onClick={handleActivateSale}
-                              disabled={alerting}
-                              title="Cập nhật mức giảm giá mới ra website"
-                            >
-                              {alerting ? '⏳ Đang lưu...' : `🔄 Cập nhật Sale ${salePercent}%`}
-                            </button>
-                            <button
-                              type="button"
-                              className="atm-btn-deactivate-sale"
-                              onClick={handleDeactivateSale}
-                              disabled={alerting}
-                              title="Tắt khuyến mãi và khôi phục giá gốc"
-                            >
-                              {alerting ? '⏳ Đang tắt...' : '❌ Tắt Sale & Về giá gốc'}
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="atm-sale-inactive-group">
-                            <button
-                              type="button"
-                              className="atm-btn-activate-sale"
-                              onClick={handleActivateSale}
-                              disabled={alerting}
-                              title="Bật nhãn Sale và giảm giá ra trang chủ"
-                            >
-                              {alerting ? '⏳ Đang kích hoạt...' : `⚡ Kích hoạt Sale ${salePercent}% ra ngoài Website`}
-                            </button>
-                            {data.tour.is_priority_sale && (
-                              <button
-                                type="button"
-                                className="atm-btn-deactivate-sale"
-                                onClick={handleClearPriority}
-                                disabled={alerting}
-                              >
-                                ❌ Gỡ cờ ưu tiên
-                              </button>
-                            )}
-                          </div>
-                        )}
-
-                        <button
-                          type="button"
-                          className="atm-btn-copy-sale"
-                          onClick={handleCopySaleMsg}
-                          title="Sao chép tin nhắn để gửi Zalo / Telegram nội bộ"
-                        >
-                          {copied ? '✅ Đã copy tin nhắn!' : '📋 Copy tin nhắn Zalo/Telegram'}
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
             ) : (
-              <div className="atm-alert-box ready">
-                <span className="atm-alert-icon">✅</span>
-                <div className="atm-alert-content">
-                  <div className="atm-alert-title">
-                    Đoàn đã đạt số lượng khách yêu cầu ({data.tour.total_booked_guests}/{data.tour.target_participants} khách)
-                  </div>
-                  <div className="atm-alert-desc">
-                    Tour đã đủ khách tiêu chuẩn để vận hành. Hướng dẫn viên có thể chuẩn bị hồ sơ đoàn và liên hệ khách hàng.
-                  </div>
-                  {data.tour.is_priority_sale && (
-                    <div style={{ marginTop: 10 }}>
-                      <button
-                        type="button"
-                        className="atm-btn-resend-alert"
-                        onClick={isAdmin ? handleDeactivateSale : handleClearPriority}
-                        disabled={alerting}
-                      >
-                        ✅ Đoàn đã đủ khách - Bấm để {isAdmin ? 'tắt Flash Sale & khôi phục giá gốc' : 'gỡ cờ Sale'}
-                      </button>
+              <>
+                {/* 4 Thống kê chính theo đợt khởi hành đang chọn */}
+                <div className="atm-manifest-summary">
+                  <div className="atm-manifest-stat">
+                    <div className="atm-manifest-stat-val" style={{ color: '#4f46e5' }}>
+                      {viewTarget}
                     </div>
-                  )}
+                    <div className="atm-manifest-stat-label">🎯 Khách tiêu chuẩn</div>
+                  </div>
+
+                  <div className="atm-manifest-stat">
+                    <div className="atm-manifest-stat-val" style={{ color: '#0ea5e9' }}>
+                      {viewBooked}
+                    </div>
+                    <div className="atm-manifest-stat-label">
+                      👥 Khách đã đặt {activeDep ? `(${activeDep.date_short})` : ''}
+                    </div>
+                  </div>
+
+                  <div className="atm-manifest-stat">
+                    <div className="atm-manifest-stat-val" style={{ color: viewRemaining > 0 ? '#ea580c' : '#10b981' }}>
+                      {viewRemaining}
+                    </div>
+                    <div className="atm-manifest-stat-label">
+                      {viewRemaining > 0 ? '⚠️ Còn thiếu' : '✅ Đủ đoàn'}
+                    </div>
+                  </div>
+
+                  <div className="atm-manifest-stat">
+                    <div className="atm-manifest-stat-val" style={{ color: '#8b5cf6' }}>
+                      {viewFillRate}%
+                    </div>
+                    <div className="atm-manifest-stat-label">📊 Tỉ lệ lấp đầy</div>
+                  </div>
                 </div>
-              </div>
+
+                {/* Thanh tiến độ */}
+                <div style={{ marginBottom: '1.25rem' }}>
+                  <div className="atp-progress-track" style={{ height: 10 }}>
+                    <div
+                      className={`atp-progress-fill ${viewHasShortage ? 'shortage' : 'ready'}`}
+                      style={{ width: `${viewFillRate}%` }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#64748b', marginTop: 4 }}>
+                    <span>Đã xác nhận: <strong>{viewConfirmed}</strong> · Chờ xác nhận: <strong>{viewPending}</strong></span>
+                    <span>
+                      {activeDep ? `Đợt ${activeDep.date_display} · ` : ''}Chỉ tiêu đoàn: <strong>{viewTarget} khách</strong>
+                    </span>
+                  </div>
+                </div>
+
+                {/* Cảnh báo tiến độ & Báo Sale / Flash Sale */}
+                {viewHasShortage ? (
+                  <div className="atm-alert-box shortage">
+                    <span className="atm-alert-icon">⚠️</span>
+                    <div className="atm-alert-content">
+                      <div className="atm-alert-title">
+                        {activeDep ? `Đợt ${activeDep.date_display}: ` : ''}Đoàn đang thiếu {viewRemaining} khách để khởi hành đúng chỉ tiêu
+                      </div>
+                      <div className="atm-alert-desc">
+                        Hiện mới có <strong>{viewBooked} / {viewTarget} khách</strong> đặt tour{activeDep ? ` cho ngày ${activeDep.date_display}` : ''}.
+                        {!isAdmin ? (
+                          ' Hướng dẫn viên hãy gửi đề xuất để phòng Sale và Admin kịp thời hỗ trợ đẩy mạnh tư vấn gom khách chốt đoàn.'
+                        ) : (
+                          ' Quản trị viên có thể kích hoạt chương trình Flash Sale giảm giá ngoài Trang chủ & Danh sách Tour để kích cầu gom khách.'
+                        )}
+                      </div>
+
+                      {/* Phân quyền rõ ràng: HDV (Báo Sale) vs Admin (Công cụ Flash Sale kích cầu) */}
+                      {!isAdmin ? (
+                        <div className="atm-alert-actions-group">
+                          {data.tour.last_sale_alert_at ? (
+                            <div className="atm-alert-sent-wrapper">
+                              <button
+                                type="button"
+                                className="atm-btn-alert-success"
+                                disabled
+                                title="Đề xuất đã được gửi đến phòng Sale và Admin"
+                              >
+                                ✅ Đã gửi đề xuất Sale {data.tour.last_sale_alert_display ? `(Lúc ${data.tour.last_sale_alert_display})` : ''}
+                              </button>
+                              <button
+                                type="button"
+                                className="atm-btn-resend-alert"
+                                onClick={handleAlertSale}
+                                disabled={alerting}
+                                title="Gửi nhắc lại nếu cần hỗ trợ gấp hơn"
+                              >
+                                {alerting ? '⏳ Đang gửi...' : '🔄 Gửi nhắc lại Sale'}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="atm-btn-alert-sale"
+                              onClick={handleAlertSale}
+                              disabled={alerting}
+                              title="Bấm để gửi chuông báo ngay tới phòng Sale và Admin"
+                            >
+                              {alerting ? '⏳ Đang gửi đề xuất...' : `🚨 Báo phòng Sale${activeDep ? ` đợt ${activeDep.date_short}` : ''}`}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            className="atm-btn-copy-sale"
+                            onClick={handleCopySaleMsg}
+                            title="Sao chép tin nhắn để gửi Zalo / Telegram nội bộ"
+                          >
+                            {copied ? '✅ Đã copy tin nhắn!' : '📋 Copy tin nhắn Zalo/Telegram'}
+                          </button>
+                        </div>
+                      ) : (
+                        /* Admin Flash Sale Tool */
+                        <div className="atm-admin-sale-tool">
+                          {data.tour.last_sale_alert_at && (
+                            <div className="atm-admin-hdv-note">
+                              📢 Hướng dẫn viên đã gửi đề xuất hỗ trợ gom khách lúc: <strong>{data.tour.last_sale_alert_display}</strong>
+                            </div>
+                          )}
+
+                          <div className="atm-sale-controls">
+                            <div className="atm-sale-percent-selector">
+                              <span className="atm-sale-label">⚡ Mức giảm Flash Sale:</span>
+                              <div className="atm-sale-preset-group">
+                                {[10, 15, 20, 25, 30].map((p) => (
+                                  <button
+                                    key={p}
+                                    type="button"
+                                    className={`atm-sale-preset-btn ${salePercent === p ? 'active' : ''}`}
+                                    onClick={() => setSalePercent(p)}
+                                  >
+                                    -{p}%
+                                  </button>
+                                ))}
+                                <div className="atm-sale-custom-input">
+                                  <input
+                                    type="number"
+                                    min="5"
+                                    max="90"
+                                    value={salePercent}
+                                    onChange={(e) => setSalePercent(Math.max(5, Math.min(90, Number(e.target.value) || 0)))}
+                                  />
+                                  <span>%</span>
+                                </div>
+                              </div>
+                            </div>
+
+                            {/* Preview giá tiền */}
+                            <div className="atm-sale-price-preview">
+                              <div className="atm-spp-item">
+                                <span>Giá gốc:</span>
+                                <del>{fmtVND(data.tour.price_adult)}</del>
+                              </div>
+                              <div className="atm-spp-arrow">➔</div>
+                              <div className="atm-spp-item">
+                                <span>Giá sau Sale (-{salePercent}%):</span>
+                                <strong style={{ color: '#dc2626', fontSize: '1.05rem' }}>
+                                  {fmtVND(Math.round(data.tour.price_adult * (100 - salePercent) / 100))}
+                                </strong>
+                              </div>
+                            </div>
+                          </div>
+
+                          {/* Nút hành động của Admin */}
+                          <div className="atm-sale-actions">
+                            {data.tour.is_priority_sale && data.tour.sale_percent > 0 ? (
+                              <div className="atm-sale-active-group">
+                                <span className="atm-sale-status-badge">
+                                  🔥 Đang Flash Sale {data.tour.sale_percent}% ngoài Public
+                                </span>
+                                <button
+                                  type="button"
+                                  className="atm-btn-activate-sale"
+                                  onClick={handleActivateSale}
+                                  disabled={alerting}
+                                  title="Cập nhật mức giảm giá mới ra website"
+                                >
+                                  {alerting ? '⏳ Đang lưu...' : `🔄 Cập nhật Sale ${salePercent}%`}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="atm-btn-deactivate-sale"
+                                  onClick={handleDeactivateSale}
+                                  disabled={alerting}
+                                  title="Tắt khuyến mãi và khôi phục giá gốc"
+                                >
+                                  {alerting ? '⏳ Đang tắt...' : '❌ Tắt Sale & Về giá gốc'}
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="atm-sale-inactive-group">
+                                <button
+                                  type="button"
+                                  className="atm-btn-activate-sale"
+                                  onClick={handleActivateSale}
+                                  disabled={alerting}
+                                  title="Bật nhãn Sale và giảm giá ra trang chủ"
+                                >
+                                  {alerting ? '⏳ Đang kích hoạt...' : `⚡ Kích hoạt Sale ${salePercent}% ra ngoài Website`}
+                                </button>
+                                {data.tour.is_priority_sale && (
+                                  <button
+                                    type="button"
+                                    className="atm-btn-deactivate-sale"
+                                    onClick={handleClearPriority}
+                                    disabled={alerting}
+                                  >
+                                    ❌ Gỡ cờ ưu tiên
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            <button
+                              type="button"
+                              className="atm-btn-copy-sale"
+                              onClick={handleCopySaleMsg}
+                              title="Sao chép tin nhắn để gửi Zalo / Telegram nội bộ"
+                            >
+                              {copied ? '✅ Đã copy tin nhắn!' : '📋 Copy tin nhắn Zalo/Telegram'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="atm-alert-box ready">
+                    <span className="atm-alert-icon">✅</span>
+                    <div className="atm-alert-content">
+                      <div className="atm-alert-title">
+                        {activeDep ? `Đợt ${activeDep.date_display}: ` : ''}Đoàn đã đạt số lượng khách yêu cầu ({viewBooked}/{viewTarget} khách)
+                      </div>
+                      <div className="atm-alert-desc">
+                        Đợt khởi hành này đã đủ khách tiêu chuẩn để vận hành. Hướng dẫn viên có thể chuẩn bị hồ sơ đoàn và liên hệ khách hàng.
+                      </div>
+                      {data.tour.is_priority_sale && (
+                        <div style={{ marginTop: 10 }}>
+                          <button
+                            type="button"
+                            className="atm-btn-resend-alert"
+                            onClick={isAdmin ? handleDeactivateSale : handleClearPriority}
+                            disabled={alerting}
+                          >
+                            ✅ Đoàn đã đủ khách - Bấm để {isAdmin ? 'tắt Flash Sale & khôi phục giá gốc' : 'gỡ cờ Sale'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
             )}
 
-            {/* Danh sách hành khách trong đoàn */}
-            <h4 style={{ fontSize: '0.9rem', fontWeight: 700, color: '#1e293b', margin: '1rem 0 0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-              <span>📋 Danh sách khách đặt ({data.bookings.length} đơn)</span>
+            {/* Danh sách hành khách theo tab đang chọn */}
+            <h4 style={{ fontSize: '0.9rem', fontWeight: 700, color: '#1e293b', margin: '1rem 0 0.5rem', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+              <span>
+                {isHistoryTab
+                  ? `📜 Danh sách đơn lịch sử (${viewBookings.length} đơn)`
+                  : `📋 Danh sách khách đặt${activeDep ? ` ngày ${activeDep.date_display}` : ''} (${viewBookings.length} đơn)`}
+              </span>
               <span style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 400 }}>
-                Tổng {data.tour.total_booked_guests} khách ({data.bookings.reduce((s, b) => s + b.num_adults, 0)} NL + {data.bookings.reduce((s, b) => s + b.num_children, 0)} TE)
+                Tổng {viewGuestsSum} khách ({viewBookings.reduce((s, b) => s + b.num_adults, 0)} NL + {viewBookings.reduce((s, b) => s + b.num_children, 0)} TE)
               </span>
             </h4>
 
-            {data.bookings.length === 0 ? (
+            {viewBookings.length === 0 ? (
               <div style={{ textAlign: 'center', padding: '2rem', background: '#f8fafc', borderRadius: 8, color: '#94a3b8' }}>
-                📭 Chưa có khách hàng nào đặt tour này.
+                {isHistoryTab
+                  ? '📭 Chưa có đơn lịch sử nào.'
+                  : '📭 Chưa có khách hàng nào đặt cho đợt khởi hành sắp tới.'}
               </div>
             ) : (
               <div className="atm-manifest-table-wrap">
@@ -1063,7 +1156,7 @@ function TourManifestModal({ tourId, isAdmin, onClose, onShowToast, onAlertSent 
                     </tr>
                   </thead>
                   <tbody>
-                    {data.bookings.map((b) => (
+                    {viewBookings.map((b) => (
                       <tr key={b.id}>
                         <td style={{ fontWeight: 600, color: '#4f46e5' }}>#{b.booking_code || b.id}</td>
                         <td style={{ fontWeight: 600 }}>{b.contact_name}</td>
@@ -1125,7 +1218,7 @@ function ConfirmModal({ tourName, onConfirm, onCancel, loading }) {
 /* ─── Main Component ────────────────────────────────────── */
 function AdminToursPage() {
   const { isAdmin, user: currentUser } = useAuth();
-  const [searchParams]                = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [tours, setTours]             = useState([]);
   const [categories, setCategories]   = useState([]);
   const [destinations, setDestinations] = useState([]);
@@ -1137,6 +1230,11 @@ function AdminToursPage() {
   const [timeFilter, setTimeFilter]   = useState(!isAdmin ? 'this_month' : 'all');
   const [guideStats, setGuideStats]   = useState(null);
   const [manifestTourId, setManifestTourId] = useState(null);
+  const [manifestDefaultTab, setManifestDefaultTab] = useState('upcoming');
+  const openManifest = (id, tab = 'upcoming') => {
+    setManifestDefaultTab(tab);
+    setManifestTourId(id);
+  };
   const [page, setPage]               = useState(1);
   const [totalCount, setTotalCount]   = useState(0);
   const PAGE_SIZE = 24;
@@ -1419,7 +1517,7 @@ function AdminToursPage() {
                   <th>Điểm đến</th>
                   <th>Người dẫn tour</th>
                   <th>Giá từ</th>
-                  <th>Tiến độ đoàn</th>
+                  <th>{timeFilter === 'completed' ? 'Kết quả đã dẫn' : 'Tiến độ đoàn'}</th>
                   <th>Đánh giá</th>
                   <th>Trạng thái</th>
                   <th>Cờ</th>
@@ -1494,35 +1592,94 @@ function AdminToursPage() {
                         )}
                       </td>
                       
-                      {/* Cột Tiến độ đoàn & Khách đặt */}
+                      {/* Cột Tiến độ đoàn / Kết quả đã dẫn */}
                       <td
                         className="atp-progress-cell"
-                        onClick={() => setManifestTourId(tour.id)}
-                        title="Bấm để xem chi tiết khách đặt & báo Sale nếu thiếu"
+                        onClick={() => openManifest(tour.id, timeFilter === 'completed' ? 'history' : 'upcoming')}
+                        title={
+                          timeFilter === 'completed'
+                            ? 'Bấm để xem danh sách chi tiết khách hàng đã hoàn thành tour'
+                            : 'Bấm để xem chi tiết từng đợt khởi hành & báo Sale nếu thiếu'
+                        }
                       >
-                        <div className="atp-progress-top">
-                          <span className="atp-progress-count">
-                            {tour.current_booked_guests || 0} / {tour.target_participants || 20} khách
-                          </span>
-                          <span className="atp-progress-percent">{tour.fill_rate || 0}%</span>
-                        </div>
-                        <div className="atp-progress-track">
-                          <div
-                            className={`atp-progress-fill ${tour.has_shortage ? 'shortage' : 'ready'}`}
-                            style={{ width: `${tour.fill_rate || 0}%` }}
-                          />
-                        </div>
-                        <div>
-                          {tour.has_shortage ? (
-                            <span className="atp-shortage-badge">
-                              ⚠️ Thiếu {tour.remaining_needed}
-                            </span>
-                          ) : (
-                            <span className="atp-ready-badge">
-                              ✅ Đủ đoàn
-                            </span>
-                          )}
-                        </div>
+                        {timeFilter === 'completed' ? (
+                          <div className="atp-history-cell">
+                            <div className="atp-progress-date-row">
+                              <span className="atp-history-date-tag">
+                                🏁 {tour.completed_departures_count || 1} đợt · Gần nhất {tour.last_completed_date_short || '—'}
+                              </span>
+                            </div>
+                            <div className="atp-history-guests-row">
+                              <strong>👥 {tour.completed_guests_total || 0} khách</strong>
+                              <span>({tour.completed_bookings_count || 0} đơn)</span>
+                            </div>
+                            {tour.completed_customer_names?.length > 0 && (
+                              <div className="atp-history-customers" title={tour.completed_customer_names.join(', ')}>
+                                👤 {tour.completed_customer_names.join(', ')}
+                                {tour.completed_customers_more > 0 && ` +${tour.completed_customers_more}`}
+                              </div>
+                            )}
+                            <div>
+                              <span className="atp-ready-badge">✅ Đã hoàn thành · Xem DS →</span>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="atp-progress-date-row">
+                              {tour.next_travel_date_short ? (
+                                <span className="atp-progress-date-tag">
+                                  📅 Đợt {tour.next_travel_date_short}
+                                </span>
+                              ) : (
+                                <span className="atp-progress-date-empty">
+                                  Chưa có lịch sắp đi
+                                </span>
+                              )}
+                              {tour.other_departures_count > 0 && (
+                                <span className="atp-progress-more-deps">
+                                  +{tour.other_departures_count} đợt
+                                </span>
+                              )}
+                            </div>
+                            <div className="atp-progress-top">
+                              <span className="atp-progress-count">
+                                {tour.current_booked_guests || 0} / {tour.target_participants || 20} khách
+                              </span>
+                              <span className="atp-progress-percent">{tour.fill_rate || 0}%</span>
+                            </div>
+                            <div className="atp-progress-track">
+                              <div
+                                className={`atp-progress-fill ${tour.has_shortage ? 'shortage' : 'ready'}`}
+                                style={{ width: `${tour.fill_rate || 0}%` }}
+                              />
+                            </div>
+                            <div>
+                              {!tour.next_travel_date_short ? (
+                                <span className="atp-idle-badge">⏳ Chưa mở đoàn</span>
+                              ) : tour.has_shortage ? (
+                                <span className="atp-shortage-badge">
+                                  ⚠️ Thiếu {tour.remaining_needed}
+                                </span>
+                              ) : (
+                                <span className="atp-ready-badge">
+                                  ✅ Đủ đoàn
+                                </span>
+                              )}
+                            </div>
+                            {!tour.next_travel_date_short && tour.completed_guests_total > 0 && (
+                              <div
+                                className="atp-history-inline-link"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  openManifest(tour.id, 'history');
+                                }}
+                                title="Bấm để xem danh sách khách đã đi"
+                              >
+                                📜 Đã dẫn {tour.completed_guests_total} khách ({tour.completed_departures_count} đợt) →
+                              </div>
+                            )}
+                          </>
+                        )}
                       </td>
 
                       <td className="atp-td-rating">
@@ -1563,8 +1720,8 @@ function AdminToursPage() {
                         <div className="atp-action-cell">
                           <button
                             className="atp-action-btn atp-btn-manifest"
-                            onClick={() => setManifestTourId(tour.id)}
-                            title="Xem tiến độ đoàn & danh sách khách đặt (Báo Sale)"
+                            onClick={() => openManifest(tour.id, timeFilter === 'completed' ? 'history' : 'upcoming')}
+                            title={timeFilter === 'completed' ? 'Xem danh sách khách đã đi' : 'Xem tiến độ đoàn & danh sách khách đặt (Báo Sale)'}
                           >👥</button>
                           <button
                             className="atp-action-btn atp-edit"
@@ -1670,8 +1827,18 @@ function AdminToursPage() {
       {manifestTourId && (
         <TourManifestModal
           tourId={manifestTourId}
+          defaultTab={manifestDefaultTab}
           isAdmin={isAdmin}
-          onClose={() => setManifestTourId(null)}
+          onClose={() => {
+            setManifestTourId(null);
+            setManifestDefaultTab('upcoming');
+            if (searchParams.get('manifest') || searchParams.get('tour_id')) {
+              const next = new URLSearchParams(searchParams);
+              next.delete('manifest');
+              next.delete('tour_id');
+              setSearchParams(next, { replace: true });
+            }
+          }}
           onShowToast={showToast}
           onAlertSent={() => {
             fetchTours();

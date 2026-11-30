@@ -15,6 +15,7 @@ export const tourAPI = {
   getAll: (params) => api.get('/tours/tours/', { params }),
   getById: (id) => api.get(`/tours/tours/${id}/`),
   getByIds: (ids) => api.post('/tours/tours/by-ids/', { ids }),
+  getAvailability: (id, date) => api.get(`/tours/tours/${id}/availability/`, { params: { date } }),
   create: (data) => api.post('/tours/tours/', data),
   update: (id, data) => api.put(`/tours/tours/${id}/`, data),
   delete: (id) => api.delete(`/tours/tours/${id}/`),

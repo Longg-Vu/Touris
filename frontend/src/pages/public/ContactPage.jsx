@@ -27,6 +27,29 @@ const FAQ_ITEMS = [
   }
 ];
 
+const NAME_REGEX = /^[\p{L}\p{M}\s]+$/u;
+const PHONE_REGEX = /^(0|\+84)((3|5|7|8|9)[0-9]{8}|2[0-9]{9})$/;
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/;
+
+function validateContactFields(name, phone, email) {
+  const cleanName = String(name || '').replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s+/g, ' ').trim();
+  const cleanPhone = String(phone || '').replace(/[^\d+]/g, '');
+  const cleanEmail = String(email || '').trim().toLowerCase();
+
+  if (!cleanName) return { ok: false, cleanName, cleanPhone, cleanEmail, error: 'Vui lòng nhập họ và tên liên hệ.' };
+  if (cleanName.length < 2 || cleanName.length > 100 || !NAME_REGEX.test(cleanName)) {
+    return { ok: false, cleanName, cleanPhone, cleanEmail, error: 'Họ và tên phải từ 2–100 ký tự, chỉ gồm chữ cái và khoảng trắng.' };
+  }
+  if (!cleanPhone) return { ok: false, cleanName, cleanPhone, cleanEmail, error: 'Vui lòng nhập số điện thoại liên hệ.' };
+  if (!PHONE_REGEX.test(cleanPhone)) {
+    return { ok: false, cleanName, cleanPhone, cleanEmail, error: 'Số điện thoại không hợp lệ (ví dụ: 0901234567 hoặc +84901234567).' };
+  }
+  if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail) || cleanEmail.length > 150) {
+    return { ok: false, cleanName, cleanPhone, cleanEmail, error: 'Địa chỉ email không đúng định dạng (ví dụ: nguyenvana@gmail.com).' };
+  }
+  return { ok: true, cleanName, cleanPhone, cleanEmail, error: '' };
+}
+
 export default function ContactPage() {
   const { user, isAuthenticated } = useAuth();
   const [featuredTours, setFeaturedTours] = useState([]);
@@ -40,6 +63,8 @@ export default function ContactPage() {
     group_size: '',
     note: '',
   });
+  const [showForm, setShowForm] = useState(false);
+  const [editContact, setEditContact] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitSuccess, setSubmitSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -59,13 +84,14 @@ export default function ContactPage() {
   // Tự động điền thông tin nếu người dùng đã đăng nhập
   useEffect(() => {
     if (isAuthenticated && user) {
-      const fullName = user.first_name
+      const rawName = user.first_name
         ? `${user.first_name} ${user.last_name || ''}`.trim()
-        : user.username || '';
+        : (user.username || '');
+      const fullName = rawName.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s+/g, ' ').trim();
       setFormData((prev) => ({
         ...prev,
         customer_name: prev.customer_name || fullName,
-        phone: prev.phone || user.phone || '',
+        phone: prev.phone || String(user.phone || '').replace(/[^\d+]/g, ''),
         email: prev.email || user.email || '',
       }));
     }
@@ -73,16 +99,44 @@ export default function ContactPage() {
 
   const handleChange = (e) => {
     const { name, value } = e.target;
-    setFormData((prev) => ({ ...prev, [name]: value }));
-    if (errorMsg) setErrorMsg('');
+    let nextVal = value;
+    let inlineWarn = '';
+
+    if (name === 'customer_name') {
+      nextVal = value.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s{2,}/g, ' ');
+      if (value !== nextVal && value.replace(/\s+/g, ' ') !== nextVal) {
+        inlineWarn = 'Họ và tên chỉ được nhập chữ cái và khoảng trắng (không nhập số hoặc ký tự đặc biệt).';
+      }
+    } else if (name === 'phone') {
+      nextVal = value.replace(/[^\d+]/g, '').replace(/(?!^)\+/g, '');
+      if (value !== nextVal) {
+        inlineWarn = 'Số điện thoại chỉ được nhập chữ số (bắt đầu bằng 0 hoặc +84).';
+      }
+    } else if (name === 'email') {
+      nextVal = value.replace(/\s+/g, '');
+    }
+
+    setFormData((prev) => ({ ...prev, [name]: nextVal }));
+    setErrorMsg(inlineWarn);
   };
+
+  const contactCheck = validateContactFields(formData.customer_name, formData.phone, formData.email);
+  const hasSavedContact = Boolean(isAuthenticated && user && contactCheck.ok);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setErrorMsg('');
 
-    if (!formData.customer_name.trim() || !formData.phone.trim() || !formData.email.trim()) {
-      setErrorMsg('Vui lòng nhập đầy đủ Họ tên, Số điện thoại và Email.');
+    const check = validateContactFields(formData.customer_name, formData.phone, formData.email);
+    const cleanNote = formData.note.trim();
+
+    if (!check.ok) {
+      setErrorMsg(check.error);
+      if (hasSavedContact && !editContact) setEditContact(true);
+      return;
+    }
+    if (cleanNote.length > 500) {
+      setErrorMsg('Nội dung ghi chú không được vượt quá 500 ký tự.');
       return;
     }
 
@@ -90,16 +144,16 @@ export default function ContactPage() {
     try {
       const combinedNote = [
         formData.group_size ? `[Quy mô đoàn: ${formData.group_size}]` : '',
-        formData.note.trim(),
+        cleanNote,
       ]
         .filter(Boolean)
         .join(' - ');
 
       const payload = {
-        customer_name: formData.customer_name.trim(),
-        phone: formData.phone.trim(),
-        email: formData.email.trim(),
-        note: combinedNote || 'Yêu cầu tư vấn lịch trình từ trang Liên hệ',
+        customer_name: check.cleanName,
+        phone: check.cleanPhone,
+        email: check.cleanEmail,
+        note: (combinedNote || 'Yêu cầu tư vấn lịch trình từ trang Liên hệ').slice(0, 500),
       };
       if (formData.tour_id) {
         payload.tour_id = Number(formData.tour_id);
@@ -113,8 +167,12 @@ export default function ContactPage() {
         err.response?.data?.customer_name?.[0] ||
         err.response?.data?.phone?.[0] ||
         err.response?.data?.email?.[0] ||
+        err.response?.data?.note?.[0] ||
         err.response?.data?.detail ||
         'Không thể gửi yêu cầu lúc này. Vui lòng kiểm tra lại thông tin.';
+      if (err.response?.data?.customer_name || err.response?.data?.phone || err.response?.data?.email) {
+        setEditContact(true);
+      }
       setErrorMsg(detail);
     } finally {
       setSubmitting(false);
@@ -207,7 +265,7 @@ export default function ContactPage() {
                     <button
                       type="button"
                       className="btn-contact-submit"
-                      onClick={() => setSubmitSuccess(false)}
+                      onClick={() => { setSubmitSuccess(false); setShowForm(true); }}
                     >
                       Gửi thêm yêu cầu khác
                     </button>
@@ -216,46 +274,91 @@ export default function ContactPage() {
                     </Link>
                   </div>
                 </div>
+              ) : !showForm ? (
+                <div className="contact-cta-box">
+                  <div className="contact-cta-icon">💬</div>
+                  <p className="contact-cta-desc">
+                    Để lại yêu cầu, Hướng dẫn viên phụ trách sẽ gọi lại tư vấn miễn phí cho bạn trong 15 phút.
+                  </p>
+                  {isAuthenticated && user && (
+                    <div className="contact-cta-user">
+                      Đang đăng nhập: <strong>{formData.customer_name || user.username}</strong>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="btn-contact-submit"
+                    onClick={() => { setErrorMsg(''); setShowForm(true); }}
+                  >
+                    💬 Tôi cần tư vấn
+                  </button>
+                </div>
               ) : (
                 <form onSubmit={handleSubmit} className="contact-form">
                   {errorMsg && <div className="contact-error-alert">{errorMsg}</div>}
 
-                  <div className="form-group">
-                    <label>Họ và tên của bạn *</label>
-                    <input
-                      type="text"
-                      name="customer_name"
-                      placeholder="Nhập họ và tên (VD: Nguyễn Văn A)"
-                      value={formData.customer_name}
-                      onChange={handleChange}
-                      required
-                    />
-                  </div>
+                  {hasSavedContact && !editContact ? (
+                    <div className="contact-saved-info">
+                      <div className="contact-saved-header">
+                        <span>Thông tin liên hệ của bạn</span>
+                        <button
+                          type="button"
+                          className="contact-edit-link"
+                          onClick={() => setEditContact(true)}
+                        >
+                          ✏️ Sửa thông tin
+                        </button>
+                      </div>
+                      <div className="contact-saved-rows">
+                        <div>👤 <strong>{formData.customer_name}</strong></div>
+                        <div>📞 {formData.phone}</div>
+                        <div>✉️ {formData.email}</div>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="form-group">
+                        <label>Họ và tên của bạn *</label>
+                        <input
+                          type="text"
+                          name="customer_name"
+                          placeholder="Nhập họ và tên (VD: Nguyễn Văn A)"
+                          maxLength={100}
+                          value={formData.customer_name}
+                          onChange={handleChange}
+                          required
+                        />
+                      </div>
 
-                  <div className="form-row-2">
-                    <div className="form-group">
-                      <label>Số điện thoại liên hệ *</label>
-                      <input
-                        type="tel"
-                        name="phone"
-                        placeholder="VD: 0905 123 456"
-                        value={formData.phone}
-                        onChange={handleChange}
-                        required
-                      />
-                    </div>
-                    <div className="form-group">
-                      <label>Địa chỉ Email *</label>
-                      <input
-                        type="email"
-                        name="email"
-                        placeholder="VD: ban@gmail.com"
-                        value={formData.email}
-                        onChange={handleChange}
-                        required
-                      />
-                    </div>
-                  </div>
+                      <div className="form-row-2">
+                        <div className="form-group">
+                          <label>Số điện thoại liên hệ *</label>
+                          <input
+                            type="tel"
+                            inputMode="tel"
+                            name="phone"
+                            placeholder="VD: 0905123456"
+                            maxLength={12}
+                            value={formData.phone}
+                            onChange={handleChange}
+                            required
+                          />
+                        </div>
+                        <div className="form-group">
+                          <label>Địa chỉ Email *</label>
+                          <input
+                            type="email"
+                            name="email"
+                            placeholder="VD: ban@gmail.com"
+                            maxLength={150}
+                            value={formData.email}
+                            onChange={handleChange}
+                            required
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
 
                   <div className="form-row-2">
                     <div className="form-group">
@@ -286,15 +389,25 @@ export default function ContactPage() {
                     <textarea
                       name="note"
                       rows="4"
+                      maxLength={500}
                       placeholder="Chia sẻ điểm đến mong muốn, ngày dự kiến khởi hành hoặc yêu cầu đặc biệt của đoàn..."
                       value={formData.note}
                       onChange={handleChange}
                     />
                   </div>
 
-                  <button type="submit" className="btn-contact-submit" disabled={submitting}>
-                    {submitting ? 'Đang gửi yêu cầu...' : '🚀 Gửi Yêu Cầu Tư Vấn Miễn Phí'}
-                  </button>
+                  <div className="contact-form-actions">
+                    <button type="submit" className="btn-contact-submit" disabled={submitting}>
+                      {submitting ? 'Đang gửi yêu cầu...' : '🚀 Gửi Yêu Cầu Tư Vấn Miễn Phí'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-contact-secondary"
+                      onClick={() => { setShowForm(false); setErrorMsg(''); }}
+                    >
+                      Huỷ
+                    </button>
+                  </div>
                 </form>
               )}
             </div>

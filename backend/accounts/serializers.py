@@ -5,7 +5,20 @@ from django.contrib.auth.password_validation import validate_password
 import re
 
 User = get_user_model()
-PHONE_REGEX = re.compile(r'^(0|\+84)[0-9]{8,10}$')
+PHONE_REGEX = re.compile(r'^(0|\+84)((3|5|7|8|9)[0-9]{8}|2[0-9]{9})$')
+
+
+def _validate_person_name_part(value, label, required=True):
+    cleaned = re.sub(r'\s+', ' ', str(value or '').strip())
+    if not cleaned:
+        if required:
+            raise serializers.ValidationError(f'Vui lòng nhập {label}.')
+        return ''
+    if len(cleaned) > 50 or (required and len(cleaned) < 2):
+        raise serializers.ValidationError(f'{label.capitalize()} phải có từ 2 đến 50 ký tự.' if required else f'{label.capitalize()} không được vượt quá 50 ký tự.')
+    if not all(ch.isalpha() or ch == ' ' for ch in cleaned) or not any(ch.isalpha() for ch in cleaned):
+        raise serializers.ValidationError(f'{label.capitalize()} chỉ được chứa chữ cái và khoảng trắng, không chứa số hay ký tự đặc biệt.')
+    return cleaned
 
 
 class EmailOrUsernameTokenObtainPairSerializer(TokenObtainPairSerializer):
@@ -45,11 +58,17 @@ class RegisterSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('Tên đăng nhập này đã tồn tại.')
         return value
 
+    def validate_first_name(self, value):
+        return _validate_person_name_part(value, 'họ', required=True)
+
+    def validate_last_name(self, value):
+        return _validate_person_name_part(value, 'tên', required=False)
+
     def validate_phone(self, value):
         if value:
-            cleaned = re.sub(r'[\s\.\-]', '', str(value).strip())
+            cleaned = re.sub(r'[\s\.\-\(\)]', '', str(value).strip())
             if not PHONE_REGEX.match(cleaned):
-                raise serializers.ValidationError('Số điện thoại không hợp lệ (gồm 10 số, bắt đầu bằng 0 hoặc +84).')
+                raise serializers.ValidationError('Số điện thoại không hợp lệ (ví dụ: 0901234567 hoặc +84901234567).')
             return cleaned
         return value
 
@@ -83,11 +102,17 @@ class UserSerializer(serializers.ModelSerializer):
             return 'staff'
         return 'customer'
 
+    def validate_first_name(self, value):
+        return _validate_person_name_part(value, 'họ', required=True)
+
+    def validate_last_name(self, value):
+        return _validate_person_name_part(value, 'tên', required=False)
+
     def validate_phone(self, value):
         if value:
-            cleaned = re.sub(r'[\s\.\-]', '', str(value).strip())
+            cleaned = re.sub(r'[\s\.\-\(\)]', '', str(value).strip())
             if not PHONE_REGEX.match(cleaned):
-                raise serializers.ValidationError('Số điện thoại không hợp lệ (gồm 10 số, bắt đầu bằng 0 hoặc +84).')
+                raise serializers.ValidationError('Số điện thoại không hợp lệ (ví dụ: 0901234567 hoặc +84901234567).')
             return cleaned
         return value
 
@@ -143,11 +168,17 @@ class AdminUserListSerializer(serializers.ModelSerializer):
             return 'staff'
         return 'customer'
 
+    def validate_first_name(self, value):
+        return _validate_person_name_part(value, 'họ', required=False)
+
+    def validate_last_name(self, value):
+        return _validate_person_name_part(value, 'tên', required=False)
+
     def validate_phone(self, value):
         if value:
-            cleaned = re.sub(r'[\s\.\-]', '', str(value).strip())
+            cleaned = re.sub(r'[\s\.\-\(\)]', '', str(value).strip())
             if not PHONE_REGEX.match(cleaned):
-                raise serializers.ValidationError('Số điện thoại không hợp lệ (gồm 10 số, bắt đầu bằng 0 hoặc +84).')
+                raise serializers.ValidationError('Số điện thoại không hợp lệ (ví dụ: 0901234567 hoặc +84901234567).')
             return cleaned
         return value
 
@@ -174,11 +205,17 @@ class AdminUserCreateSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError('Tên đăng nhập này đã tồn tại.')
         return value
 
+    def validate_first_name(self, value):
+        return _validate_person_name_part(value, 'họ', required=False)
+
+    def validate_last_name(self, value):
+        return _validate_person_name_part(value, 'tên', required=False)
+
     def validate_phone(self, value):
         if value:
-            cleaned = re.sub(r'[\s\.\-]', '', str(value).strip())
+            cleaned = re.sub(r'[\s\.\-\(\)]', '', str(value).strip())
             if not PHONE_REGEX.match(cleaned):
-                raise serializers.ValidationError('Số điện thoại không hợp lệ (gồm 10 số, bắt đầu bằng 0 hoặc +84).')
+                raise serializers.ValidationError('Số điện thoại không hợp lệ (ví dụ: 0901234567 hoặc +84901234567).')
             return cleaned
         return value
 

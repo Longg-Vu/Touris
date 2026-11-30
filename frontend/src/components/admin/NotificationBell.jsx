@@ -121,7 +121,7 @@ function NotificationBell() {
       }
     }
     setIsOpen(false);
-    navigate(`/admin/tours?manifest=${alert.tour}&search=${encodeURIComponent(alert.tour_name)}&time_filter=all`);
+    navigate(`/admin/tours?manifest=${alert.tour}&time_filter=all`);
   };
 
   /* ── Đánh dấu tất cả là đã đọc ──────────────────────────────── */

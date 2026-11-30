@@ -136,6 +136,30 @@ class TourViewSet(viewsets.ReadOnlyModelViewSet):
             is_active=True
         ).select_related('category', 'destination', 'guide')
 
+    @action(detail=True, methods=['get'], url_path='availability')
+    def availability(self, request, pk=None):
+        """
+        GET /api/tours/tours/{id}/availability/?date=YYYY-MM-DD
+        Trả về số chỗ của tour trong ĐÚNG NGÀY khách chọn (mỗi ngày khởi hành tính riêng):
+          { date, capacity, booked, remaining, full_dates: [các ngày sắp tới đã kín chỗ] }
+        """
+        from datetime import datetime
+        from bookings.services import get_availability, get_full_dates
+
+        tour = self.get_object()
+        date_str = request.query_params.get('date', '').strip()
+        try:
+            travel_date = datetime.strptime(date_str, '%Y-%m-%d').date()
+        except ValueError:
+            return Response(
+                {'detail': 'Tham số date không hợp lệ (định dạng YYYY-MM-DD).'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        data = get_availability(tour, travel_date)
+        data['full_dates'] = get_full_dates(tour)
+        return Response(data)
+
     @action(detail=False, methods=['get', 'post'], url_path='by-ids')
     def get_by_ids(self, request):
         """Lấy danh sách tour theo mảng IDs (phục vụ tour yêu thích cho khách vãng lai)."""
@@ -256,7 +280,10 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         time_filter = self.request.query_params.get('time_filter', '')
         if time_filter and time_filter != 'all':
             from bookings.models import Booking
-            today = timezone.now().date()
+            from bookings.services import auto_complete_past_bookings
+            auto_complete_past_bookings()
+
+            today = timezone.localdate()
             this_year = today.year
             this_month = today.month
 
@@ -267,29 +294,46 @@ class AdminTourViewSet(viewsets.ModelViewSet):
                 next_year = this_year
                 next_month = this_month + 1
 
+            scoped_bookings = Booking.objects.exclude(status=Booking.STATUS_CANCELLED)
+            if not user.is_superuser:
+                scoped_bookings = scoped_bookings.filter(
+                    Q(assigned_guide=user) | Q(assigned_guide__isnull=True, tour__guide=user)
+                )
+            else:
+                guide_id = self.request.query_params.get('guide', '')
+                if guide_id:
+                    scoped_bookings = scoped_bookings.filter(
+                        Q(assigned_guide_id=guide_id) | Q(assigned_guide__isnull=True, tour__guide_id=guide_id)
+                    )
+
+            active_statuses = [Booking.STATUS_PENDING, Booking.STATUS_CONFIRMED]
+
             if time_filter == 'priority_sale':
                 # Tab Lọc: Các tour đang cần Sale gấp
                 qs = qs.filter(is_priority_sale=True)
 
             elif time_filter == 'this_month':
-                # Tour trong tháng này (hoặc đang bắt đầu / sắp khởi hành tháng này)
-                month_tour_ids = Booking.objects.filter(
+                # Chỉ tính các tour có đợt ĐANG HOẠT ĐỘNG / SẮP KHỞI HÀNH trong tháng này (bỏ qua đơn đã đi xong / quá ngày)
+                month_tour_ids = scoped_bookings.filter(
+                    status__in=active_statuses,
                     travel_date__year=this_year,
                     travel_date__month=this_month,
-                ).exclude(status=Booking.STATUS_CANCELLED).values_list('tour_id', flat=True).distinct()
+                    travel_date__gte=today,
+                ).values_list('tour_id', flat=True).distinct()
                 qs = qs.filter(id__in=month_tour_ids)
 
             elif time_filter == 'next_month':
-                # Tour tháng sau
-                next_month_tour_ids = Booking.objects.filter(
+                # Tour có đợt sắp khởi hành tháng sau (chỉ tính đơn pending/confirmed)
+                next_month_tour_ids = scoped_bookings.filter(
+                    status__in=active_statuses,
                     travel_date__year=next_year,
                     travel_date__month=next_month,
-                ).exclude(status=Booking.STATUS_CANCELLED).values_list('tour_id', flat=True).distinct()
+                ).values_list('tour_id', flat=True).distinct()
                 qs = qs.filter(id__in=next_month_tour_ids)
 
             elif time_filter == 'completed':
                 # Tour đã hoàn thành trong quá khứ (chỉ tính đơn đã hoàn thành hoặc đã xác nhận và qua ngày đi)
-                completed_tour_ids = Booking.objects.filter(
+                completed_tour_ids = scoped_bookings.filter(
                     Q(status=Booking.STATUS_COMPLETED)
                     | Q(status=Booking.STATUS_CONFIRMED, travel_date__lt=today)
                 ).values_list('tour_id', flat=True).distinct()
@@ -362,9 +406,11 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         - Đếm số tour theo từng tab (this_month, next_month, completed, all)
         """
         from bookings.models import Booking
+        from bookings.services import auto_complete_past_bookings
+        auto_complete_past_bookings()
 
         user = request.user
-        today = timezone.now().date()
+        today = timezone.localdate()
         this_year = today.year
         this_month = today.month
 
@@ -393,22 +439,32 @@ class AdminTourViewSet(viewsets.ModelViewSet):
                 )
 
         my_tour_ids = list(tours_qs.values_list('id', flat=True))
+        active_statuses = [Booking.STATUS_PENDING, Booking.STATUS_CONFIRMED]
 
-        # Booking trong tháng này
-        this_month_bookings = bookings_qs.filter(
+        # Tổng khách tháng này (KPI tháng: tính cả khách đã đi + sắp đi trong tháng)
+        this_month_all_bookings = bookings_qs.filter(
             tour_id__in=my_tour_ids,
             travel_date__year=this_year,
             travel_date__month=this_month,
         )
-
-        this_month_adults = this_month_bookings.aggregate(s=Sum('num_adults'))['s'] or 0
-        this_month_children = this_month_bookings.aggregate(s=Sum('num_children'))['s'] or 0
+        this_month_adults = this_month_all_bookings.aggregate(s=Sum('num_adults'))['s'] or 0
+        this_month_children = this_month_all_bookings.aggregate(s=Sum('num_children'))['s'] or 0
         this_month_guests = this_month_adults + this_month_children
-        this_month_tour_count = this_month_bookings.values('tour_id').distinct().count()
 
-        # Booking tháng sau
+        # Chuyến cần chuẩn bị / Tour tháng này (chỉ tính đơn pending/confirmed từ hôm nay trở đi trong tháng)
+        this_month_upcoming = bookings_qs.filter(
+            tour_id__in=my_tour_ids,
+            status__in=active_statuses,
+            travel_date__year=this_year,
+            travel_date__month=this_month,
+            travel_date__gte=today,
+        )
+        this_month_tour_count = this_month_upcoming.values('tour_id').distinct().count()
+
+        # Booking tháng sau (chỉ tính đơn đang hoạt động pending/confirmed)
         next_month_bookings = bookings_qs.filter(
             tour_id__in=my_tour_ids,
+            status__in=active_statuses,
             travel_date__year=next_year,
             travel_date__month=next_month,
         )
@@ -446,24 +502,18 @@ class AdminTourViewSet(viewsets.ModelViewSet):
     def manifest(self, request, pk=None):
         """
         GET /api/tours/admin/tours/{id}/manifest/
-        Lấy chi tiết danh sách khách đặt & tiến độ đoàn của một tour cụ thể,
-        giúp HDV kiểm tra số lượng cần, số lượng đã đặt, thiếu bao nhiêu để báo Sale.
+        Lấy chi tiết danh sách khách đặt & tiến độ đoàn theo TỪNG NGÀY KHỞI HÀNH (đợt đi),
+        tách biệt hoàn toàn các đơn đã đi / quá khứ sang mục lịch sử để không cộng dồn sai.
         """
+        from bookings.services import auto_complete_past_bookings, get_upcoming_departures_summary
+        auto_complete_past_bookings()
+
         tour = self.get_object()
-        bookings = tour.bookings.select_related('user').exclude(status='cancelled').order_by('travel_date', '-created_at')
+        summary = get_upcoming_departures_summary(tour)
+        primary = summary['primary']
 
-        target = tour.target_participants or 20
-        total_booked_guests = sum(b.num_adults + b.num_children for b in bookings)
-        confirmed_guests = sum(b.num_adults + b.num_children for b in bookings if b.status in ['confirmed', 'completed'])
-        pending_guests = sum(b.num_adults + b.num_children for b in bookings if b.status == 'pending')
-        remaining_needed = max(0, target - total_booked_guests)
-        fill_rate = min(100, round((total_booked_guests / target) * 100)) if target > 0 else 100
-
-        status_type = 'full' if total_booked_guests >= target else 'shortage'
-
-        booking_items = []
-        for b in bookings:
-            booking_items.append({
+        def _serialize_booking(b):
+            return {
                 'id': b.id,
                 'booking_code': b.booking_code or f"BK{b.id:04d}",
                 'contact_name': b.contact_name,
@@ -477,7 +527,28 @@ class AdminTourViewSet(viewsets.ModelViewSet):
                 'status': b.status,
                 'special_request': b.special_request,
                 'created_at': b.created_at.strftime('%d/%m/%Y %H:%M'),
+            }
+
+        departures_payload = []
+        for dep in summary['departures']:
+            departures_payload.append({
+                'date': dep['date'],
+                'date_display': dep['date_display'],
+                'date_short': dep['date_short'],
+                'target_participants': dep['target_participants'],
+                'total_booked_guests': dep['booked_guests'],
+                'confirmed_guests': dep['confirmed_guests'],
+                'pending_guests': dep['pending_guests'],
+                'remaining_needed': dep['remaining_needed'],
+                'fill_rate': dep['fill_rate'],
+                'has_shortage': dep['has_shortage'],
+                'status': 'full' if not dep['has_shortage'] else 'shortage',
+                'bookings_count': dep['bookings_count'],
+                'bookings': [_serialize_booking(b) for b in dep['bookings']],
             })
+
+        history_items = [_serialize_booking(b) for b in summary['history_bookings']]
+        primary_bookings = departures_payload[0]['bookings'] if departures_payload else []
 
         guide_name = None
         if tour.guide:
@@ -495,14 +566,18 @@ class AdminTourViewSet(viewsets.ModelViewSet):
                 'name': tour.name,
                 'thumbnail': tour.thumbnail,
                 'price_adult': tour.price_adult,
-                'target_participants': target,
-                'total_booked_guests': total_booked_guests,
-                'confirmed_guests': confirmed_guests,
-                'pending_guests': pending_guests,
-                'remaining_needed': remaining_needed,
-                'fill_rate': fill_rate,
-                'has_shortage': remaining_needed > 0,
-                'status': status_type,
+                'target_participants': primary['target_participants'],
+                'total_booked_guests': primary['booked_guests'],
+                'confirmed_guests': primary['confirmed_guests'],
+                'pending_guests': primary['pending_guests'],
+                'remaining_needed': primary['remaining_needed'],
+                'fill_rate': primary['fill_rate'],
+                'has_shortage': primary['has_shortage'],
+                'status': 'full' if not primary['has_shortage'] else 'shortage',
+                'next_travel_date': primary['date'],
+                'next_travel_date_display': primary['date_display'],
+                'next_travel_date_short': primary['date_short'],
+                'other_departures_count': primary['other_departures_count'],
                 'guide_name': guide_name,
                 'is_priority_sale': tour.is_priority_sale,
                 'sale_percent': tour.sale_percent,
@@ -510,7 +585,13 @@ class AdminTourViewSet(viewsets.ModelViewSet):
                 'last_sale_alert_at': tour.last_sale_alert_at.isoformat() if tour.last_sale_alert_at else None,
                 'last_sale_alert_display': last_alert_display,
             },
-            'bookings': booking_items
+            'departures': departures_payload,
+            'history': {
+                'total_guests': summary['history_guests'],
+                'bookings_count': len(history_items),
+                'bookings': history_items,
+            },
+            'bookings': primary_bookings,
         })
 
     @action(detail=False, methods=['post'], url_path='upload-image')
@@ -546,24 +627,46 @@ class AdminTourViewSet(viewsets.ModelViewSet):
     def alert_sale(self, request, pk=None):
         """
         POST /api/tours/admin/tours/{id}/alert-sale/
-        HDV gửi cảnh báo phòng Sale gom khách. Cập nhật tour thành cờ ưu tiên Sale
-        và tạo record SaleAlert hiển thị trên Chuông Header cho Sale/Admin.
+        HDV gửi cảnh báo phòng Sale gom khách cho một đợt khởi hành cụ thể (mặc định: đợt sắp tới gần nhất).
+        Cập nhật tour thành cờ ưu tiên Sale và tạo record SaleAlert hiển thị trên Chuông Header.
         """
+        from bookings.services import get_upcoming_departures_summary
+
         tour = self.get_object()
-        bookings = tour.bookings.exclude(status='cancelled')
-        target = tour.target_participants or 20
-        current_booked = sum(b.num_adults + b.num_children for b in bookings)
-        shortage = max(0, target - current_booked)
+        summary = get_upcoming_departures_summary(tour)
+        requested_date = str(request.data.get('travel_date') or '').strip()
+
+        chosen_dep = None
+        if requested_date:
+            for dep in summary['departures']:
+                if dep['date'] == requested_date:
+                    chosen_dep = dep
+                    break
+
+        if chosen_dep:
+            target = chosen_dep['target_participants']
+            current_booked = chosen_dep['booked_guests']
+            shortage = chosen_dep['remaining_needed']
+            date_display = chosen_dep['date_display']
+        else:
+            primary = summary['primary']
+            target = primary['target_participants']
+            current_booked = primary['booked_guests']
+            shortage = primary['remaining_needed']
+            date_display = primary['date_display']
 
         now = timezone.now()
         local_now = timezone.localtime(now)
 
         sender_name = f"{request.user.first_name} {request.user.last_name}".strip() or request.user.username
-        custom_note = request.data.get('note', '').strip()
+        custom_note = str(request.data.get('note') or '').strip()
 
-        title = f"🚨 Cảnh báo gom khách đoàn: {tour.name}"
+        date_suffix = f" (Đợt {date_display})" if date_display else ""
+        title = f"🚨 Cảnh báo gom khách đoàn: {tour.name}{date_suffix}"
+        dep_line = f"📅 Đợt khởi hành: {date_display}\n" if date_display else ""
         message = (
             f"HDV {sender_name} vừa gửi cảnh báo gom khách cho tour \"{tour.name}\".\n"
+            f"{dep_line}"
             f"Hiện mới có {current_booked}/{target} khách (còn thiếu {shortage} khách).\n"
             f"Nhờ phòng Sale hỗ trợ đẩy mạnh tư vấn gom khách giúp đoàn!"
         )
@@ -586,7 +689,7 @@ class AdminTourViewSet(viewsets.ModelViewSet):
 
         return Response({
             'success': True,
-            'message': f"Đã gửi cảnh báo đến phòng Sale lúc {local_now.strftime('%H:%M')}!",
+            'message': f"Đã gửi cảnh báo{date_suffix} đến phòng Sale lúc {local_now.strftime('%H:%M')}!",
             'last_sale_alert_at': now.isoformat(),
             'last_sale_alert_display': local_now.strftime('%H:%M %d/%m/%Y'),
             'is_priority_sale': True,

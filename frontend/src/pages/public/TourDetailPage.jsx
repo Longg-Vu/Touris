@@ -86,6 +86,8 @@ function TourDetailPage() {
   const [date, setDate]         = useState('');
   const [adults, setAdults]     = useState(1);
   const [children, setChildren] = useState(0);
+  const [availability, setAvailability] = useState(null); // { date, capacity, booked, remaining, full_dates }
+  const [availLoading, setAvailLoading] = useState(false);
   const { isFavorite, toggleFavorite } = useFavorites();
 
   /* booking modal state */
@@ -99,17 +101,89 @@ function TourDetailPage() {
   const [contactEmail, setContactEmail] = useState('');
   const [specialReq, setSpecialReq]     = useState('');
   const [formError, setFormError]       = useState('');
+  const [fieldErrors, setFieldErrors]   = useState({});
   const [copiedCode, setCopiedCode]     = useState(false);
 
+  /* Chuẩn hoá ký tự đầu vào cho Họ tên & SĐT */
+  const sanitizeNameInput = (raw) =>
+    String(raw ?? '').replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s{2,}/g, ' ');
+
+  const sanitizePhoneInput = (raw) =>
+    String(raw ?? '').replace(/[^\d+]/g, '').replace(/(?!^)\+/g, '');
+
+  const getCleanUserFullName = (u) => {
+    if (!u) return '';
+    const full = sanitizeNameInput(`${u.first_name || ''} ${u.last_name || ''}`).trim();
+    if (full) return full;
+    return sanitizeNameInput(u.username || '').trim();
+  };
+
+  /* Validate từng trường thông tin liên hệ đặt tour & tư vấn */
+  const validateBookingField = (field, rawVal) => {
+    const val = String(rawVal ?? '');
+    if (field === 'contact_name' || field === 'customer_name') {
+      const cleaned = val.trim().replace(/\s+/g, ' ');
+      if (!cleaned) return 'Vui lòng nhập họ và tên liên hệ.';
+      if (cleaned.length < 2 || cleaned.length > 100) return 'Họ và tên phải có từ 2 đến 100 ký tự.';
+      if (!/^[\p{L}\p{M}\s]+$/u.test(cleaned) || !/\p{L}/u.test(cleaned)) {
+        return 'Họ và tên chỉ được chứa chữ cái và khoảng trắng, không chứa số hay ký tự đặc biệt.';
+      }
+      return '';
+    }
+    if (field === 'contact_phone' || field === 'phone') {
+      const cleaned = sanitizePhoneInput(val);
+      if (!cleaned) return 'Vui lòng nhập số điện thoại liên hệ.';
+      if (!/^(0|\+84)((3|5|7|8|9)[0-9]{8}|2[0-9]{9})$/.test(cleaned)) {
+        return 'Số điện thoại không hợp lệ (ví dụ: 0901234567 hoặc +84901234567).';
+      }
+      return '';
+    }
+    if (field === 'contact_email' || field === 'email') {
+      const cleaned = val.trim().toLowerCase();
+      if (!cleaned) return 'Vui lòng nhập địa chỉ email liên hệ.';
+      if (cleaned.length > 150) return 'Địa chỉ email không được vượt quá 150 ký tự.';
+      if (!/^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/.test(cleaned)) {
+        return 'Địa chỉ email không đúng định dạng (ví dụ: nguyenvana@gmail.com).';
+      }
+      return '';
+    }
+    if (field === 'special_request') {
+      if (val.trim().length > 500) return 'Yêu cầu đặc biệt không được vượt quá 500 ký tự.';
+      return '';
+    }
+    if (field === 'note') {
+      if (val.trim().length > 500) return 'Nội dung ghi chú không được vượt quá 500 ký tự.';
+      return '';
+    }
+    return '';
+  };
+
+  const validateAllBookingFields = () => {
+    const errs = {};
+    const pairs = [
+      ['contact_name', contactName],
+      ['contact_phone', contactPhone],
+      ['contact_email', contactEmail],
+      ['special_request', specialReq],
+    ];
+    for (const [key, val] of pairs) {
+      const msg = validateBookingField(key, val);
+      if (msg) errs[key] = msg;
+    }
+    setFieldErrors(errs);
+    return errs;
+  };
+
   /* consultation modal state */
-  const [showConsultModal, setShowConsultModal]   = useState(false);
-  const [consultName, setConsultName]             = useState('');
-  const [consultPhone, setConsultPhone]           = useState('');
-  const [consultEmail, setConsultEmail]           = useState('');
-  const [consultNote, setConsultNote]             = useState('');
-  const [consultSubmitting, setConsultSubmitting] = useState(false);
-  const [consultSuccess, setConsultSuccess]       = useState(false);
-  const [consultError, setConsultError]           = useState('');
+  const [showConsultModal, setShowConsultModal]     = useState(false);
+  const [consultName, setConsultName]               = useState('');
+  const [consultPhone, setConsultPhone]             = useState('');
+  const [consultEmail, setConsultEmail]             = useState('');
+  const [consultNote, setConsultNote]               = useState('');
+  const [consultSubmitting, setConsultSubmitting]   = useState(false);
+  const [consultSuccess, setConsultSuccess]         = useState(false);
+  const [consultError, setConsultError]             = useState('');
+  const [consultFieldErrors, setConsultFieldErrors] = useState({});
 
   /* photo gallery lightbox state */
   const [lightboxOpen, setLightboxOpen]           = useState(false);
@@ -173,6 +247,33 @@ function TourDetailPage() {
     }
   }, [user, id]);
 
+  /* Tải số chỗ còn lại của đúng NGÀY khách chọn (mỗi ngày khởi hành tính riêng) */
+  const refreshAvailability = (targetDate) => {
+    if (!id || !targetDate) { setAvailability(null); return Promise.resolve(); }
+    setAvailLoading(true);
+    return tourAPI.getAvailability(id, targetDate)
+      .then(res => setAvailability({ ...res.data, date: targetDate }))
+      .catch(() => setAvailability(null))
+      .finally(() => setAvailLoading(false));
+  };
+
+  useEffect(() => {
+    refreshAvailability(date);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [id, date]);
+
+  /* Nếu số khách đang chọn vượt quá số chỗ còn lại của ngày mới chọn thì tự điều chỉnh */
+  useEffect(() => {
+    if (availability?.date !== date) return;
+    const left = availability.remaining;
+    if (left > 0 && adults + children > left) {
+      const nextAdults = Math.max(1, Math.min(adults, left));
+      setAdults(nextAdults);
+      setChildren(Math.max(0, Math.min(children, left - nextAdults)));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [availability]);
+
   const handleSubmitReview = async (e) => {
     e.preventDefault();
     if (!user) {
@@ -226,15 +327,15 @@ function TourDetailPage() {
   /* ── consultation handlers ───────────── */
   const handleOpenConsultModal = () => {
     if (user) {
-      setConsultName(user.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : user.username);
-      setConsultEmail(user.email || '');
-      setConsultPhone(user.phone || '');
+      setConsultName(getCleanUserFullName(user));
+      setConsultEmail((user.email || '').trim().toLowerCase());
+      setConsultPhone(sanitizePhoneInput(user.phone || ''));
     } else {
       try {
         const savedGuest = JSON.parse(localStorage.getItem('guest_contact') || '{}');
-        if (savedGuest.name) setConsultName(savedGuest.name);
-        if (savedGuest.phone) setConsultPhone(savedGuest.phone);
-        if (savedGuest.email) setConsultEmail(savedGuest.email);
+        setConsultName(sanitizeNameInput(savedGuest.name || '').trim());
+        setConsultPhone(sanitizePhoneInput(savedGuest.phone || ''));
+        setConsultEmail((savedGuest.email || '').trim().toLowerCase());
       } catch {
         // ignore
       }
@@ -242,51 +343,70 @@ function TourDetailPage() {
     setConsultNote('');
     setConsultSuccess(false);
     setConsultError('');
+    setConsultFieldErrors({});
     setShowConsultModal(true);
   };
 
   const handleSubmitConsultation = async (e) => {
     e.preventDefault();
-    if (!consultName.trim()) {
-      setConsultError('Vui lòng nhập họ và tên của bạn.');
-      return;
+    const errs = {};
+    const pairs = [
+      ['customer_name', consultName],
+      ['phone', consultPhone],
+      ['email', consultEmail],
+      ['note', consultNote],
+    ];
+    for (const [k, v] of pairs) {
+      const msg = validateBookingField(k, v);
+      if (msg) errs[k] = msg;
     }
-    if (!consultPhone.trim()) {
-      setConsultError('Vui lòng nhập số điện thoại để chúng tôi liên hệ tư vấn.');
-      return;
-    }
-    if (!consultEmail.trim()) {
-      setConsultError('Vui lòng nhập email để nhận lịch trình và xác nhận hỗ trợ.');
+    setConsultFieldErrors(errs);
+    const firstErrKey = Object.keys(errs)[0];
+    if (firstErrKey) {
+      setConsultError('Vui lòng kiểm tra lại các trường thông tin được đánh dấu đỏ bên dưới.');
       return;
     }
 
+    const cleanName = sanitizeNameInput(consultName).trim();
+    const cleanPhone = sanitizePhoneInput(consultPhone);
+    const cleanEmail = consultEmail.trim().toLowerCase();
+
     setConsultSubmitting(true);
     setConsultError('');
+    setConsultFieldErrors({});
     try {
       await consultationAPI.create({
         tour_id: tour.id,
-        customer_name: consultName.trim(),
-        phone: consultPhone.trim(),
-        email: consultEmail.trim(),
+        customer_name: cleanName,
+        phone: cleanPhone,
+        email: cleanEmail,
         note: consultNote.trim(),
       });
       try {
         localStorage.setItem('guest_contact', JSON.stringify({
-          name: consultName.trim(),
-          phone: consultPhone.trim(),
-          email: consultEmail.trim(),
+          name: cleanName,
+          phone: cleanPhone,
+          email: cleanEmail,
         }));
       } catch {
         // ignore
       }
       setConsultSuccess(true);
     } catch (err) {
-      const msg = err.response?.data?.customer_name?.[0]
-        || err.response?.data?.phone?.[0]
-        || err.response?.data?.email?.[0]
-        || err.response?.data?.detail
-        || 'Gửi yêu cầu không thành công. Vui lòng kiểm tra lại thông tin và thử lại!';
-      setConsultError(Array.isArray(msg) ? msg[0] : msg);
+      const errData = err.response?.data || {};
+      const nextErrs = {};
+      for (const k of ['customer_name', 'phone', 'email', 'note']) {
+        if (errData[k]) {
+          nextErrs[k] = Array.isArray(errData[k]) ? errData[k][0] : String(errData[k]);
+        }
+      }
+      if (Object.keys(nextErrs).length > 0) {
+        setConsultFieldErrors(nextErrs);
+        setConsultError('Vui lòng kiểm tra lại các trường thông tin được đánh dấu đỏ bên dưới.');
+      } else {
+        const msg = errData.detail || 'Gửi yêu cầu không thành công. Vui lòng kiểm tra lại thông tin và thử lại!';
+        setConsultError(Array.isArray(msg) ? msg[0] : String(msg));
+      }
     } finally {
       setConsultSubmitting(false);
     }
@@ -299,10 +419,19 @@ function TourDetailPage() {
         : parseFloat(tour.price_adult))
     : 0;
 
-  const maxCapacity = tour?.target_participants || 20;
-  const currentBookedGuests = tour?.current_booked_guests ?? 0;
-  const remainingSeats = tour?.remaining_seats ?? Math.max(0, maxCapacity - currentBookedGuests);
+  const maxCapacity = availability?.capacity ?? tour?.target_participants ?? 20;
+  // Số chỗ tính riêng theo NGÀY khách chọn; null = chưa chọn ngày / chưa tải xong
+  const availabilityReady = Boolean(date) && availability?.date === date;
+  const remainingSeats = availabilityReady ? availability.remaining : null;
+  const currentBookedGuests = availabilityReady ? availability.booked : 0;
+  const isSoldOut = remainingSeats !== null && remainingSeats <= 0;
+  const seatLimit = remainingSeats !== null ? remainingSeats : Math.min(maxCapacity, 50);
   const totalSelectedGuests = adults + children;
+  const dateLabel = date ? date.split('-').reverse().join('/') : '';
+  const fullDatesLabel = (availability?.full_dates || [])
+    .slice(0, 6)
+    .map(d => d.split('-').reverse().slice(0, 2).join('/'))
+    .join(', ');
 
   const totalPrice = tour
     ? (effectivePriceAdult * adults) + (effectivePriceAdult * 0.7 * children)
@@ -343,6 +472,9 @@ function TourDetailPage() {
     const now = new Date();
     const pad2 = (n) => String(n).padStart(2, '0');
     const todayStr = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    const maxDateObj = new Date(now);
+    maxDateObj.setDate(now.getDate() + 365);
+    const maxDateStr = `${maxDateObj.getFullYear()}-${pad2(maxDateObj.getMonth() + 1)}-${pad2(maxDateObj.getDate())}`;
     const isPastTodayDeparture =
       now.getHours() > depHour || (now.getHours() === depHour && now.getMinutes() >= depMin);
 
@@ -352,6 +484,7 @@ function TourDetailPage() {
       const tomorrowStr = `${tomorrow.getFullYear()}-${pad2(tomorrow.getMonth() + 1)}-${pad2(tomorrow.getDate())}`;
       return {
         minDate: tomorrowStr,
+        maxDate: maxDateStr,
         todayStr,
         isPastTodayDeparture: true,
         depTimeStr: `${pad2(depHour)}:${pad2(depMin)}`,
@@ -359,13 +492,23 @@ function TourDetailPage() {
     }
     return {
       minDate: todayStr,
+      maxDate: maxDateStr,
       todayStr,
       isPastTodayDeparture: false,
       depTimeStr: `${pad2(depHour)}:${pad2(depMin)}`,
     };
   };
 
-  const { minDate: minBookingDate, todayStr: localTodayStr, isPastTodayDeparture, depTimeStr } = getDepartureInfo();
+  const { minDate: minBookingDate, maxDate: maxBookingDate, todayStr: localTodayStr, isPastTodayDeparture, depTimeStr } = getDepartureInfo();
+
+  /* Tự động chọn sẵn ngày khởi hành hợp lệ đầu tiên khi tải xong tour để hiện ngay số chỗ trống */
+  useEffect(() => {
+    if (!tour) return;
+    if (!date || date < minBookingDate) {
+      setDate(minBookingDate);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tour?.id, minBookingDate]);
 
   /* ── loading / error ─────────────────── */
   if (loading) return (
@@ -883,6 +1026,7 @@ function TourDetailPage() {
                 className="tdp-widget-input"
                 value={date}
                 min={minBookingDate}
+                max={maxBookingDate}
                 onChange={e => setDate(e.target.value)}
               />
               {isPastTodayDeparture && (
@@ -890,23 +1034,34 @@ function TourDetailPage() {
                   ⏰ Đã qua giờ khởi hành hôm nay ({depTimeStr}). Hệ thống nhận đặt chỗ từ ngày mai.
                 </div>
               )}
+              {fullDatesLabel && (
+                <div style={{ fontSize: 11.5, color: '#dc2626', marginTop: 5, fontWeight: 500, lineHeight: 1.4 }}>
+                  🚫 Các ngày đã kín chỗ: {fullDatesLabel}
+                </div>
+              )}
             </div>
 
             {/* Guests */}
             <div className="tdp-widget-field">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 8, flexWrap: 'wrap' }}>
                 <label className="tdp-widget-label" style={{ marginBottom: 0 }}>👤 Số khách</label>
                 <span style={{
                   fontSize: 12,
                   fontWeight: 700,
                   padding: '2px 8px',
                   borderRadius: 999,
-                  background: remainingSeats <= 0 ? '#fee2e2' : (remainingSeats <= 5 ? '#fef3c7' : '#dcfce7'),
-                  color: remainingSeats <= 0 ? '#dc2626' : (remainingSeats <= 5 ? '#d97706' : '#15803d'),
+                  background: remainingSeats === null ? '#f1f5f9' : (remainingSeats <= 0 ? '#fee2e2' : (remainingSeats <= 5 ? '#fef3c7' : '#dcfce7')),
+                  color: remainingSeats === null ? '#64748b' : (remainingSeats <= 0 ? '#dc2626' : (remainingSeats <= 5 ? '#d97706' : '#15803d')),
                 }}>
-                  {remainingSeats <= 0
-                    ? `🚫 Đã hết chỗ (${currentBookedGuests}/${maxCapacity})`
-                    : `🎫 Còn ${remainingSeats}/${maxCapacity} chỗ trống`}
+                  {!date
+                    ? '📅 Chọn ngày để xem số chỗ trống'
+                    : availLoading && remainingSeats === null
+                      ? '⏳ Đang kiểm tra chỗ trống...'
+                      : remainingSeats === null
+                        ? '⚠️ Không tải được số chỗ'
+                        : isSoldOut
+                          ? `🚫 Ngày ${dateLabel} đã hết chỗ (${currentBookedGuests}/${maxCapacity})`
+                          : `🎫 Ngày ${dateLabel}: còn ${remainingSeats}/${maxCapacity} chỗ`}
                 </span>
               </div>
               <div className="tdp-guest-row">
@@ -920,8 +1075,8 @@ function TourDetailPage() {
                   <button
                     className="tdp-guest-btn"
                     id="tdp-adults-inc"
-                    onClick={() => setAdults(a => Math.min(Math.max(1, remainingSeats - children), a + 1))}
-                    disabled={remainingSeats > 0 ? totalSelectedGuests >= remainingSeats : true}
+                    onClick={() => setAdults(a => a + 1)}
+                    disabled={isSoldOut || totalSelectedGuests >= seatLimit}
                   >+</button>
                 </div>
               </div>
@@ -936,8 +1091,8 @@ function TourDetailPage() {
                   <button
                     className="tdp-guest-btn"
                     id="tdp-children-inc"
-                    onClick={() => setChildren(c => Math.min(Math.max(0, remainingSeats - adults), c + 1))}
-                    disabled={remainingSeats > 0 ? totalSelectedGuests >= remainingSeats : true}
+                    onClick={() => setChildren(c => c + 1)}
+                    disabled={isSoldOut || totalSelectedGuests >= seatLimit}
                   >+</button>
                 </div>
               </div>
@@ -966,20 +1121,20 @@ function TourDetailPage() {
             <button
               id="tdp-btn-book"
               className="tdp-btn-book"
-              disabled={remainingSeats <= 0}
-              style={remainingSeats <= 0 ? { opacity: 0.6, cursor: 'not-allowed', background: '#94a3b8' } : undefined}
+              disabled={isSoldOut}
+              style={isSoldOut ? { opacity: 0.6, cursor: 'not-allowed', background: '#94a3b8' } : undefined}
               onClick={() => {
-                if (remainingSeats <= 0) {
-                  alert('Rất tiếc, tour này đã đủ số lượng khách tối đa!');
-                  return;
-                }
-                if (totalSelectedGuests > remainingSeats) {
-                  alert(`Tour hiện chỉ còn ${remainingSeats} chỗ trống!`);
-                  return;
-                }
                 /* Kiểm tra chọn ngày trước */
                 if (!date) {
                   alert('Vui lòng chọn ngày khởi hành!');
+                  return;
+                }
+                if (isSoldOut) {
+                  alert(`Rất tiếc, tour ngày ${dateLabel} đã hết chỗ. Vui lòng chọn ngày khởi hành khác!`);
+                  return;
+                }
+                if (remainingSeats !== null && totalSelectedGuests > remainingSeats) {
+                  alert(`Tour ngày ${dateLabel} chỉ còn ${remainingSeats} chỗ trống!`);
                   return;
                 }
                 if (date < minBookingDate) {
@@ -993,21 +1148,22 @@ function TourDetailPage() {
                 }
                 // Pre-fill từ profile user nếu đã đăng nhập, hoặc lấy thông tin khách gần nhất từ localStorage
                 if (user) {
-                  setContactName(user.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : user.username);
-                  setContactEmail(user.email || '');
-                  setContactPhone(user.phone || '');
+                  setContactName(getCleanUserFullName(user));
+                  setContactEmail((user.email || '').trim().toLowerCase());
+                  setContactPhone(sanitizePhoneInput(user.phone || ''));
                 } else {
                   try {
                     const savedGuest = JSON.parse(localStorage.getItem('guest_contact') || '{}');
-                    if (savedGuest.name) setContactName(savedGuest.name);
-                    if (savedGuest.phone) setContactPhone(savedGuest.phone);
-                    if (savedGuest.email) setContactEmail(savedGuest.email);
+                    setContactName(sanitizeNameInput(savedGuest.name || '').trim());
+                    setContactPhone(sanitizePhoneInput(savedGuest.phone || ''));
+                    setContactEmail((savedGuest.email || '').trim().toLowerCase());
                   } catch {
                     // ignore
                   }
                 }
                 setBookingStep('form');
                 setFormError('');
+                setFieldErrors({});
                 setShowModal(true);
               }}
             >
@@ -1112,52 +1268,130 @@ function TourDetailPage() {
                   </div>
                 )}
 
-                {formError && <div className="bm-error">{formError}</div>}
+                {formError && <div className="bm-error">⚠️ {formError}</div>}
                 <div className="bm-form">
                   <div className="bm-field">
-                    <label className="bm-label">Họ và tên *</label>
+                    <label className="bm-label" htmlFor="bm-contact-name">Họ và tên *</label>
                     <input
                       id="bm-contact-name"
-                      className="bm-input"
+                      className={`bm-input ${fieldErrors.contact_name ? 'bm-input--error' : ''}`}
                       placeholder="Nguyễn Văn A"
+                      maxLength={100}
                       value={contactName}
-                      onChange={e => setContactName(e.target.value)}
+                      onChange={e => {
+                        const raw = e.target.value;
+                        const cleaned = sanitizeNameInput(raw);
+                        setContactName(cleaned);
+                        if (raw !== cleaned && raw.replace(/\s+/g, ' ') !== cleaned) {
+                          setFieldErrors(prev => ({
+                            ...prev,
+                            contact_name: 'Họ và tên chỉ được nhập chữ cái và khoảng trắng (không nhập số hoặc ký tự đặc biệt).'
+                          }));
+                        } else {
+                          setFieldErrors(prev => ({
+                            ...prev,
+                            contact_name: cleaned.trim() ? validateBookingField('contact_name', cleaned) : ''
+                          }));
+                        }
+                      }}
+                      onBlur={e => {
+                        const trimmed = sanitizeNameInput(e.target.value).trim();
+                        setContactName(trimmed);
+                        setFieldErrors(prev => ({ ...prev, contact_name: validateBookingField('contact_name', trimmed) }));
+                      }}
                     />
+                    {fieldErrors.contact_name && (
+                      <span className="bm-field-error">⚠️ {fieldErrors.contact_name}</span>
+                    )}
                   </div>
                   <div className="bm-field">
-                    <label className="bm-label">Số điện thoại *</label>
+                    <label className="bm-label" htmlFor="bm-contact-phone">Số điện thoại *</label>
                     <input
                       id="bm-contact-phone"
-                      className="bm-input"
+                      type="tel"
+                      inputMode="tel"
+                      className={`bm-input ${fieldErrors.contact_phone ? 'bm-input--error' : ''}`}
                       placeholder="0901234567"
+                      maxLength={12}
                       value={contactPhone}
-                      onChange={e => setContactPhone(e.target.value)}
+                      onChange={e => {
+                        const raw = e.target.value;
+                        const cleaned = sanitizePhoneInput(raw);
+                        setContactPhone(cleaned);
+                        if (raw !== cleaned) {
+                          setFieldErrors(prev => ({
+                            ...prev,
+                            contact_phone: 'Số điện thoại chỉ được nhập chữ số (bắt đầu bằng 0 hoặc +84).'
+                          }));
+                        } else if (fieldErrors.contact_phone || cleaned.length >= 10) {
+                          setFieldErrors(prev => ({ ...prev, contact_phone: validateBookingField('contact_phone', cleaned) }));
+                        }
+                      }}
+                      onBlur={e => {
+                        const cleaned = sanitizePhoneInput(e.target.value);
+                        setContactPhone(cleaned);
+                        setFieldErrors(prev => ({ ...prev, contact_phone: validateBookingField('contact_phone', cleaned) }));
+                      }}
                     />
+                    {fieldErrors.contact_phone && (
+                      <span className="bm-field-error">⚠️ {fieldErrors.contact_phone}</span>
+                    )}
                   </div>
                   <div className="bm-field bm-field--full">
-                    <label className="bm-label">Email liên hệ (nhận mật khẩu & mã vé) *</label>
+                    <label className="bm-label" htmlFor="bm-contact-email">Email liên hệ (nhận mật khẩu & mã vé) *</label>
                     <input
                       id="bm-contact-email"
                       type="email"
-                      className="bm-input"
+                      className={`bm-input ${fieldErrors.contact_email ? 'bm-input--error' : ''}`}
                       placeholder="email@example.com"
+                      maxLength={150}
                       value={contactEmail}
-                      onChange={e => setContactEmail(e.target.value)}
+                      onChange={e => {
+                        const v = e.target.value.replace(/\s+/g, '');
+                        setContactEmail(v);
+                        if (fieldErrors.contact_email) {
+                          setFieldErrors(prev => ({ ...prev, contact_email: validateBookingField('contact_email', v) }));
+                        }
+                      }}
+                      onBlur={e => {
+                        const v = e.target.value.trim().toLowerCase();
+                        setContactEmail(v);
+                        setFieldErrors(prev => ({ ...prev, contact_email: validateBookingField('contact_email', v) }));
+                      }}
                     />
-                    <span style={{ fontSize: 11, color: '#64748b', marginTop: 4, display: 'block' }}>
-                      {!user ? '📧 Chúng tôi sẽ gửi thông tin đơn tour và mật khẩu đăng nhập tài khoản vào email này.' : '📧 Email nhận thông báo xác nhận đơn đặt tour.'}
-                    </span>
+                    {fieldErrors.contact_email ? (
+                      <span className="bm-field-error">⚠️ {fieldErrors.contact_email}</span>
+                    ) : (
+                      <span style={{ fontSize: 11, color: '#64748b', marginTop: 2, display: 'block' }}>
+                        {!user ? '📧 Chúng tôi sẽ gửi thông tin đơn tour và mật khẩu đăng nhập tài khoản vào email này.' : '📧 Email nhận thông báo xác nhận đơn đặt tour.'}
+                      </span>
+                    )}
                   </div>
                   <div className="bm-field bm-field--full">
-                    <label className="bm-label">Yêu cầu đặc biệt (tuỳ chọn)</label>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <label className="bm-label" htmlFor="bm-special-req">Yêu cầu đặc biệt (tuỳ chọn)</label>
+                      <span style={{ fontSize: 11, color: specialReq.length > 450 ? '#dc2626' : '#94a3b8' }}>
+                        {specialReq.length}/500
+                      </span>
+                    </div>
                     <textarea
                       id="bm-special-req"
-                      className="bm-input bm-textarea"
+                      className={`bm-input bm-textarea ${fieldErrors.special_request ? 'bm-input--error' : ''}`}
                       placeholder="Ăn chay, dị ứng thực phẩm, xe lăn..."
+                      maxLength={500}
                       value={specialReq}
-                      onChange={e => setSpecialReq(e.target.value)}
+                      onChange={e => {
+                        const v = e.target.value;
+                        setSpecialReq(v);
+                        if (fieldErrors.special_request) {
+                          setFieldErrors(prev => ({ ...prev, special_request: validateBookingField('special_request', v) }));
+                        }
+                      }}
                       rows={3}
                     />
+                    {fieldErrors.special_request && (
+                      <span className="bm-field-error">⚠️ {fieldErrors.special_request}</span>
+                    )}
                   </div>
                 </div>
                 <div className="bm-policy-note">
@@ -1169,10 +1403,24 @@ function TourDetailPage() {
                     id="bm-btn-confirm"
                     className="bm-btn-confirm"
                     onClick={async () => {
-                      if (!contactName.trim()) { setFormError('Vui lòng nhập họ tên.'); return; }
-                      if (!contactPhone.trim()) { setFormError('Vui lòng nhập số điện thoại.'); return; }
-                      if (!contactEmail.trim()) { setFormError('Vui lòng nhập email.'); return; }
+                      const errs = validateAllBookingFields();
+                      const firstErrKey = Object.keys(errs)[0];
+                      if (firstErrKey) {
+                        setFormError('Vui lòng kiểm tra lại các trường thông tin được đánh dấu đỏ bên dưới.');
+                        const idMap = {
+                          contact_name: 'bm-contact-name',
+                          contact_phone: 'bm-contact-phone',
+                          contact_email: 'bm-contact-email',
+                          special_request: 'bm-special-req',
+                        };
+                        document.getElementById(idMap[firstErrKey])?.focus();
+                        return;
+                      }
+                      const cleanName = contactName.trim().replace(/\s+/g, ' ');
+                      const cleanPhone = contactPhone.trim().replace(/[\s.\-()]/g, '');
+                      const cleanEmail = contactEmail.trim().toLowerCase();
                       setFormError('');
+                      setFieldErrors({});
                       setBookingStep('submitting');
                       try {
                         const res = await bookingAPI.create({
@@ -1180,23 +1428,23 @@ function TourDetailPage() {
                           travel_date: date,
                           num_adults: adults,
                           num_children: children,
-                          contact_name: contactName.trim(),
-                          contact_phone: contactPhone.trim(),
-                          contact_email: contactEmail.trim(),
+                          contact_name: cleanName,
+                          contact_phone: cleanPhone,
+                          contact_email: cleanEmail,
                           special_request: specialReq.trim(),
                         });
                         setBookingResult(res.data);
                         setPayMethod('bank_transfer');
                         setPayError('');
-                        // Cập nhật lại số chỗ trống mới nhất của tour ngay sau khi đặt
-                        tourAPI.getById(id).then(r => setTour(r.data)).catch(() => {});
+                        // Cập nhật lại số chỗ trống mới nhất của đúng ngày vừa đặt
+                        refreshAvailability(date);
 
                         // Lưu thông tin liên hệ gần nhất (không lưu danh sách đơn vào localStorage để bảo mật)
                         try {
                           localStorage.setItem('guest_contact', JSON.stringify({
-                            name: contactName.trim(),
-                            phone: contactPhone.trim(),
-                            email: contactEmail.trim(),
+                            name: cleanName,
+                            phone: cleanPhone,
+                            email: cleanEmail,
                           }));
                           localStorage.removeItem('guest_bookings');
                         } catch {
@@ -1205,10 +1453,24 @@ function TourDetailPage() {
 
                         setBookingStep('payment'); // Chuyển sang bước chọn thanh toán
                       } catch (err) {
-                        const msg = err.response?.data?.detail
-                          || Object.values(err.response?.data || {})[0]
-                          || 'Đặt tour thất bại. Vui lòng thử lại.';
-                        setFormError(Array.isArray(msg) ? msg[0] : msg);
+                        const errData = err.response?.data || {};
+                        const knownFields = ['contact_name', 'contact_phone', 'contact_email', 'special_request'];
+                        const nextFieldErrors = {};
+                        for (const k of knownFields) {
+                          if (errData[k]) {
+                            nextFieldErrors[k] = Array.isArray(errData[k]) ? errData[k][0] : String(errData[k]);
+                          }
+                        }
+                        if (Object.keys(nextFieldErrors).length > 0) {
+                          setFieldErrors(nextFieldErrors);
+                          setFormError('Vui lòng kiểm tra lại các trường thông tin được đánh dấu đỏ bên dưới.');
+                        } else {
+                          const msg = errData.detail
+                            || errData.travel_date
+                            || Object.values(errData)[0]
+                            || 'Đặt tour thất bại. Vui lòng thử lại.';
+                          setFormError(Array.isArray(msg) ? msg[0] : String(msg));
+                        }
                         setBookingStep('form');
                       }
                     }}
@@ -1582,7 +1844,7 @@ function TourDetailPage() {
                   </button>
                 </div>
               ) : (
-                <form onSubmit={handleSubmitConsultation}>
+                <form onSubmit={handleSubmitConsultation} noValidate>
                   {consultError && (
                     <div className="bm-error" style={{ marginBottom: 14 }}>
                       ⚠️ {consultError}
@@ -1590,65 +1852,160 @@ function TourDetailPage() {
                   )}
 
                   <div className="bm-field">
-                    <label className="bm-label">
+                    <label className="bm-label" htmlFor="consult-name">
                       Họ và tên khách hàng <span className="bm-req">*</span>
                     </label>
                     <input
+                      id="consult-name"
                       type="text"
-                      className="bm-input"
+                      className={`bm-input ${consultFieldErrors.customer_name ? 'bm-input--error' : ''}`}
                       placeholder="Ví dụ: Nguyễn Văn A"
+                      maxLength={100}
                       value={consultName}
-                      onChange={(e) => setConsultName(e.target.value)}
-                      required
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const cleaned = sanitizeNameInput(raw);
+                        setConsultName(cleaned);
+                        if (raw !== cleaned && raw.replace(/\s+/g, ' ') !== cleaned) {
+                          setConsultFieldErrors(prev => ({
+                            ...prev,
+                            customer_name: 'Họ và tên chỉ được nhập chữ cái và khoảng trắng (không nhập số hoặc ký tự đặc biệt).'
+                          }));
+                        } else {
+                          setConsultFieldErrors(prev => ({
+                            ...prev,
+                            customer_name: cleaned.trim() ? validateBookingField('customer_name', cleaned) : ''
+                          }));
+                        }
+                      }}
+                      onBlur={(e) => {
+                        const trimmed = sanitizeNameInput(e.target.value).trim();
+                        setConsultName(trimmed);
+                        setConsultFieldErrors(prev => ({
+                          ...prev,
+                          customer_name: validateBookingField('customer_name', trimmed)
+                        }));
+                      }}
                       disabled={consultSubmitting}
                     />
+                    {consultFieldErrors.customer_name && (
+                      <span className="bm-field-error">⚠️ {consultFieldErrors.customer_name}</span>
+                    )}
                   </div>
 
                   <div className="bm-field">
-                    <label className="bm-label">
+                    <label className="bm-label" htmlFor="consult-phone">
                       Số điện thoại nhận tư vấn <span className="bm-req">*</span>
                     </label>
                     <input
+                      id="consult-phone"
                       type="tel"
-                      className="bm-input"
-                      placeholder="Ví dụ: 0912 345 678"
+                      inputMode="tel"
+                      className={`bm-input ${consultFieldErrors.phone ? 'bm-input--error' : ''}`}
+                      placeholder="Ví dụ: 0912345678"
+                      maxLength={12}
                       value={consultPhone}
-                      onChange={(e) => setConsultPhone(e.target.value)}
-                      required
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const cleaned = sanitizePhoneInput(raw);
+                        setConsultPhone(cleaned);
+                        if (raw !== cleaned) {
+                          setConsultFieldErrors(prev => ({
+                            ...prev,
+                            phone: 'Số điện thoại chỉ được nhập chữ số (bắt đầu bằng 0 hoặc +84).'
+                          }));
+                        } else if (consultFieldErrors.phone || cleaned.length >= 10) {
+                          setConsultFieldErrors(prev => ({
+                            ...prev,
+                            phone: validateBookingField('phone', cleaned)
+                          }));
+                        }
+                      }}
+                      onBlur={(e) => {
+                        const cleaned = sanitizePhoneInput(e.target.value);
+                        setConsultPhone(cleaned);
+                        setConsultFieldErrors(prev => ({
+                          ...prev,
+                          phone: validateBookingField('phone', cleaned)
+                        }));
+                      }}
                       disabled={consultSubmitting}
                     />
+                    {consultFieldErrors.phone && (
+                      <span className="bm-field-error">⚠️ {consultFieldErrors.phone}</span>
+                    )}
                   </div>
 
                   <div className="bm-field">
-                    <label className="bm-label">
+                    <label className="bm-label" htmlFor="consult-email">
                       Email liên hệ <span className="bm-req">*</span>
                       <span style={{ fontSize: 11, fontWeight: 'normal', color: '#64748b', marginLeft: 6 }}>
                         (Nhận lịch trình & tài khoản tra cứu)
                       </span>
                     </label>
                     <input
+                      id="consult-email"
                       type="email"
-                      className="bm-input"
+                      className={`bm-input ${consultFieldErrors.email ? 'bm-input--error' : ''}`}
                       placeholder="email@example.com"
+                      maxLength={150}
                       value={consultEmail}
-                      onChange={(e) => setConsultEmail(e.target.value)}
-                      required
+                      onChange={(e) => {
+                        const v = e.target.value.replace(/\s+/g, '');
+                        setConsultEmail(v);
+                        if (consultFieldErrors.email) {
+                          setConsultFieldErrors(prev => ({
+                            ...prev,
+                            email: validateBookingField('email', v)
+                          }));
+                        }
+                      }}
+                      onBlur={(e) => {
+                        const v = e.target.value.trim().toLowerCase();
+                        setConsultEmail(v);
+                        setConsultFieldErrors(prev => ({
+                          ...prev,
+                          email: validateBookingField('email', v)
+                        }));
+                      }}
                       disabled={consultSubmitting}
                     />
+                    {consultFieldErrors.email && (
+                      <span className="bm-field-error">⚠️ {consultFieldErrors.email}</span>
+                    )}
                   </div>
 
                   <div className="bm-field">
-                    <label className="bm-label">
-                      Nội dung bạn đang phân vân hoặc cần tư vấn
-                    </label>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <label className="bm-label" htmlFor="consult-note">
+                        Nội dung bạn đang phân vân hoặc cần tư vấn
+                      </label>
+                      <span style={{ fontSize: 11, color: consultNote.length > 450 ? '#dc2626' : '#94a3b8' }}>
+                        {consultNote.length}/500
+                      </span>
+                    </div>
                     <textarea
-                      className="bm-textarea"
+                      id="consult-note"
+                      className={`bm-input bm-textarea ${consultFieldErrors.note ? 'bm-input--error' : ''}`}
                       rows={3}
+                      maxLength={500}
                       placeholder="Ví dụ: Đoàn tôi 4 người muốn đi cuối tuần sau, có người lớn tuổi có cần lưu ý gì không?..."
                       value={consultNote}
-                      onChange={(e) => setConsultNote(e.target.value)}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setConsultNote(v);
+                        if (consultFieldErrors.note) {
+                          setConsultFieldErrors(prev => ({
+                            ...prev,
+                            note: validateBookingField('note', v)
+                          }));
+                        }
+                      }}
                       disabled={consultSubmitting}
                     />
+                    {consultFieldErrors.note && (
+                      <span className="bm-field-error">⚠️ {consultFieldErrors.note}</span>
+                    )}
                   </div>
 
                   <div style={{ background: '#f8fafc', padding: '10px 12px', borderRadius: 6, fontSize: 12, color: '#64748b', marginBottom: 14 }}>

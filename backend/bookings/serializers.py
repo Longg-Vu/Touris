@@ -15,6 +15,11 @@ class BookingCreateSerializer(serializers.ModelSerializer):
     Frontend gửi: tour_id, travel_date, num_adults, num_children,
                   contact_name, contact_phone, contact_email, special_request
     """
+    # Dùng CharField để tự validate và trả thông báo tiếng Việt nhất quán
+    contact_name = serializers.CharField(required=True, allow_blank=True)
+    contact_phone = serializers.CharField(required=True, allow_blank=True)
+    contact_email = serializers.CharField(required=True, allow_blank=True)
+    special_request = serializers.CharField(required=False, allow_blank=True, default='')
 
     class Meta:
         model  = Booking
@@ -35,15 +40,20 @@ class BookingCreateSerializer(serializers.ModelSerializer):
         return tour
 
     def validate_travel_date(self, value):
+        from datetime import timedelta
         from django.utils import timezone
         today = timezone.localdate()
         if value < today:
             raise serializers.ValidationError('Ngày khởi hành không được nằm trong quá khứ.')
+        if value > today + timedelta(days=365):
+            raise serializers.ValidationError('Chỉ hỗ trợ đặt tour trong vòng 12 tháng tới.')
         return value
 
     def validate(self, attrs):
         import re
         from datetime import time as dt_time
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.core.validators import validate_email
         from django.utils import timezone
 
         tour = attrs.get('tour')
@@ -71,31 +81,71 @@ class BookingCreateSerializer(serializers.ModelSerializer):
                     )
                 })
 
+        errors = {}
+
+        # 1. Validate số lượng khách
         num_adults = attrs.get('num_adults', 1)
         num_children = attrs.get('num_children', 0)
         if num_adults < 1 or num_adults > 50:
-            raise serializers.ValidationError({'num_adults': 'Số lượng người lớn phải từ 1 đến 50 khách mỗi đơn.'})
+            errors['num_adults'] = 'Số lượng người lớn phải từ 1 đến 50 khách mỗi đơn.'
         if num_children < 0 or num_children > 50:
-            raise serializers.ValidationError({'num_children': 'Số lượng trẻ em phải từ 0 đến 50 khách mỗi đơn.'})
-        if not attrs.get('contact_name', '').strip():
-            raise serializers.ValidationError({'contact_name': 'Vui lòng nhập họ và tên liên hệ.'})
-        phone_raw = attrs.get('contact_phone', '').strip()
-        if not phone_raw:
-            raise serializers.ValidationError({'contact_phone': 'Vui lòng nhập số điện thoại liên hệ.'})
-        phone_cleaned = re.sub(r'[\s\.\-]', '', phone_raw)
-        if not re.match(r'^(0|\+84)[0-9]{8,10}$', phone_cleaned):
-            raise serializers.ValidationError({'contact_phone': 'Số điện thoại không hợp lệ (gồm 10 số, bắt đầu bằng 0 hoặc +84).'})
-        attrs['contact_phone'] = phone_cleaned
-        if not attrs.get('contact_email', '').strip():
-            raise serializers.ValidationError({'contact_email': 'Vui lòng nhập địa chỉ email liên hệ.'})
+            errors['num_children'] = 'Số lượng trẻ em phải từ 0 đến 50 khách mỗi đơn.'
+
+        # 2. Validate họ và tên liên hệ
+        name_clean = re.sub(r'\s+', ' ', str(attrs.get('contact_name') or '').strip())
+        if not name_clean:
+            errors['contact_name'] = 'Vui lòng nhập họ và tên liên hệ.'
+        elif len(name_clean) < 2 or len(name_clean) > 100:
+            errors['contact_name'] = 'Họ và tên phải có độ dài từ 2 đến 100 ký tự.'
+        elif not all(ch.isalpha() or ch == ' ' for ch in name_clean) or not any(ch.isalpha() for ch in name_clean):
+            errors['contact_name'] = 'Họ và tên chỉ được chứa chữ cái và khoảng trắng, không chứa số hay ký tự đặc biệt.'
+        else:
+            attrs['contact_name'] = name_clean
+
+        # 3. Validate số điện thoại Việt Nam
+        phone_raw = str(attrs.get('contact_phone') or '').strip()
+        phone_cleaned = re.sub(r'[\s\.\-\(\)]', '', phone_raw)
+        if not phone_cleaned:
+            errors['contact_phone'] = 'Vui lòng nhập số điện thoại liên hệ.'
+        elif not re.match(r'^(0|\+84)((3|5|7|8|9)[0-9]{8}|2[0-9]{9})$', phone_cleaned):
+            errors['contact_phone'] = 'Số điện thoại không hợp lệ (ví dụ: 0901234567 hoặc +84901234567).'
+        else:
+            attrs['contact_phone'] = phone_cleaned
+
+        # 4. Validate email liên hệ
+        email_clean = str(attrs.get('contact_email') or '').strip().lower()
+        if not email_clean:
+            errors['contact_email'] = 'Vui lòng nhập địa chỉ email liên hệ.'
+        elif len(email_clean) > 150:
+            errors['contact_email'] = 'Địa chỉ email không được vượt quá 150 ký tự.'
+        else:
+            try:
+                validate_email(email_clean)
+                domain_part = email_clean.rsplit('@', 1)[-1]
+                if '.' not in domain_part or len(domain_part.rsplit('.', 1)[-1]) < 2:
+                    raise DjangoValidationError('Invalid domain')
+                attrs['contact_email'] = email_clean
+            except DjangoValidationError:
+                errors['contact_email'] = 'Địa chỉ email không đúng định dạng (ví dụ: nguyenvana@gmail.com).'
+
+        # 5. Validate yêu cầu đặc biệt
+        special_req = str(attrs.get('special_request') or '').strip()
+        if len(special_req) > 500:
+            errors['special_request'] = 'Yêu cầu đặc biệt không được vượt quá 500 ký tự.'
+        else:
+            attrs['special_request'] = special_req
+
+        if errors:
+            raise serializers.ValidationError(errors)
+
         return attrs
 
     def create(self, validated_data):
         from django.db import transaction
-        from django.db.models import Sum
-        from django.db.models.functions import Coalesce
+        from .services import get_availability
 
         tour = validated_data['tour']
+        travel_date = validated_data['travel_date']
         request = self.context.get('request')
 
         num_adults       = validated_data.get('num_adults', 1)
@@ -110,34 +160,29 @@ class BookingCreateSerializer(serializers.ModelSerializer):
         initial_password = '123456'
 
         # ── Khóa bản ghi Tour (Row-level Lock: SELECT ... FOR UPDATE) trong Transaction ──
-        # Giải quyết triệt để Race Condition khi 2 người cùng đặt những chỗ trống cuối cùng:
-        # Request đến sau sẽ phải chờ Request đến trước commit xong rồi mới đọc số chỗ còn lại.
+        # Sức chứa được tính RIÊNG CHO TỪNG NGÀY KHỞI HÀNH (travel_date):
+        # ngày nào đủ khách thì chỉ ngày đó hết chỗ, các ngày khác vẫn đặt bình thường.
+        # Khóa dòng Tour giúp 2 người cùng đặt chỗ cuối của một ngày được xử lý tuần tự:
+        # request đến sau phải chờ request đến trước commit xong rồi mới đọc số chỗ còn lại.
         with transaction.atomic():
             locked_tour = Tour.objects.select_for_update().get(pk=tour.pk)
             if not locked_tour.is_active:
                 raise serializers.ValidationError({'detail': 'Tour này hiện không còn hoạt động.'})
 
-            max_capacity = locked_tour.target_participants or 20
-            agg = (
-                Booking.objects
-                .filter(tour=locked_tour)
-                .exclude(status=Booking.STATUS_CANCELLED)
-                .aggregate(
-                    total_adults=Coalesce(Sum('num_adults'), 0),
-                    total_children=Coalesce(Sum('num_children'), 0),
-                )
-            )
-            current_booked = (agg['total_adults'] or 0) + (agg['total_children'] or 0)
-            remaining_seats = max(0, max_capacity - current_booked)
+            availability = get_availability(locked_tour, travel_date)
+            max_capacity    = availability['capacity']
+            current_booked  = availability['booked']
+            remaining_seats = availability['remaining']
+            date_label      = travel_date.strftime('%d/%m/%Y')
 
             if remaining_seats <= 0:
                 raise serializers.ValidationError({
-                    'detail': f'Rất tiếc, tour này vừa hết chỗ ({current_booked}/{max_capacity} khách). Vui lòng chọn tour khác hoặc liên hệ tư vấn!'
+                    'detail': f'Rất tiếc, tour ngày {date_label} đã hết chỗ ({current_booked}/{max_capacity} khách). Vui lòng chọn ngày khởi hành khác!'
                 })
 
             if requested_guests > remaining_seats:
                 raise serializers.ValidationError({
-                    'detail': f'Rất tiếc, tour này hiện chỉ còn đúng {remaining_seats} chỗ trống (đã nhận {current_booked}/{max_capacity} khách), không đủ cho {requested_guests} khách bạn chọn.'
+                    'detail': f'Rất tiếc, tour ngày {date_label} chỉ còn {remaining_seats} chỗ trống (đã nhận {current_booked}/{max_capacity} khách), không đủ cho {requested_guests} khách bạn chọn.'
                 })
 
             # Tính giá tại thời điểm đặt (snapshot - áp dụng giá Sale nếu tour đang ưu đãi)
@@ -460,25 +505,47 @@ class ConsultationCreateSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at']
 
     def validate_customer_name(self, value):
-        val = str(value).strip()
+        import re
+        val = re.sub(r'\s+', ' ', str(value or '').strip())
         if not val:
             raise serializers.ValidationError('Vui lòng nhập họ và tên của bạn.')
+        if len(val) < 2 or len(val) > 100:
+            raise serializers.ValidationError('Họ và tên phải có độ dài từ 2 đến 100 ký tự.')
+        if not all(ch.isalpha() or ch == ' ' for ch in val) or not any(ch.isalpha() for ch in val):
+            raise serializers.ValidationError('Họ và tên chỉ được chứa chữ cái và khoảng trắng, không chứa số hay ký tự đặc biệt.')
         return val
 
     def validate_phone(self, value):
         import re
-        val = str(value).strip()
+        val = str(value or '').strip()
         if not val:
             raise serializers.ValidationError('Vui lòng nhập số điện thoại để chúng tôi liên hệ tư vấn.')
-        cleaned = re.sub(r'[\s\.\-]', '', val)
-        if not re.match(r'^(0|\+84)[0-9]{8,10}$', cleaned):
-            raise serializers.ValidationError('Số điện thoại không hợp lệ (gồm 10 số, bắt đầu bằng 0 hoặc +84).')
+        cleaned = re.sub(r'[\s\.\-\(\)]', '', val)
+        if not re.match(r'^(0|\+84)((3|5|7|8|9)[0-9]{8}|2[0-9]{9})$', cleaned):
+            raise serializers.ValidationError('Số điện thoại không hợp lệ (ví dụ: 0901234567 hoặc +84901234567).')
         return cleaned
 
     def validate_email(self, value):
-        val = str(value).strip().lower()
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        from django.core.validators import validate_email
+        val = str(value or '').strip().lower()
         if not val:
             raise serializers.ValidationError('Vui lòng nhập email để nhận thông tin tư vấn và ưu đãi.')
+        if len(val) > 150:
+            raise serializers.ValidationError('Địa chỉ email không được vượt quá 150 ký tự.')
+        try:
+            validate_email(val)
+            domain_part = val.rsplit('@', 1)[-1]
+            if '.' not in domain_part or len(domain_part.rsplit('.', 1)[-1]) < 2:
+                raise DjangoValidationError('Invalid domain')
+        except DjangoValidationError:
+            raise serializers.ValidationError('Địa chỉ email không đúng định dạng (ví dụ: nguyenvana@gmail.com).')
+        return val
+
+    def validate_note(self, value):
+        val = str(value or '').strip()
+        if len(val) > 500:
+            raise serializers.ValidationError('Nội dung ghi chú không được vượt quá 500 ký tự.')
         return val
 
     def create(self, validated_data):

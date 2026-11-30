@@ -1289,3 +1289,200 @@
   cursor: not-allowed;
 }
 
+/* ── Departure Date Pills in Table & Manifest Modal ───────── */
+.atp-progress-date-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 3px;
+  flex-wrap: wrap;
+}
+
+.atp-progress-date-tag {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.atp-progress-date-empty {
+  font-size: 0.71rem;
+  color: #94a3b8;
+  font-style: italic;
+}
+
+.atp-progress-more-deps {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: #6d28d9;
+  background: #f5f3ff;
+  border: 1px solid #ddd6fe;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.atm-dep-tabs {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 10px 0 12px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.atm-dep-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1.5px solid #e2e8f0;
+  background: #f8fafc;
+  color: #334155;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.atm-dep-tab:hover {
+  border-color: #93c5fd;
+  background: #eff6ff;
+  color: #1d4ed8;
+}
+
+.atm-dep-tab.active {
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(29, 78, 216, 0.25);
+}
+
+.atm-dep-tab.history {
+  margin-left: auto;
+  border-color: #cbd5e1;
+}
+
+.atm-dep-tab.history.active {
+  background: #475569;
+  border-color: #475569;
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(71, 85, 105, 0.25);
+}
+
+.atm-dep-tab-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 999px;
+}
+
+.atm-dep-tab-badge.shortage {
+  background: #ffedd5;
+  color: #c2410c;
+}
+
+.atm-dep-tab-badge.full {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.atm-dep-tab-badge.history {
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.atm-dep-tab.active .atm-dep-tab-badge {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.atm-history-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  font-size: 0.82rem;
+  color: #334155;
+  line-height: 1.45;
+}
+
+.atm-history-banner > span {
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+/* ── Completed History Cell & Idle Badge in Tour Table ────── */
+.atp-history-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.atp-history-date-tag {
+  font-size: 0.71rem;
+  font-weight: 700;
+  color: #334155;
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.atp-history-guests-row {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 0.78rem;
+  color: #0f172a;
+}
+
+.atp-history-guests-row span {
+  font-size: 0.72rem;
+  color: #64748b;
+}
+
+.atp-history-customers {
+  font-size: 0.73rem;
+  color: #475569;
+  max-width: 190px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.atp-idle-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: #64748b;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+
+.atp-history-inline-link {
+  margin-top: 3px;
+  font-size: 0.71rem;
+  font-weight: 600;
+  color: #4f46e5;
+  cursor: pointer;
+}
+
+.atp-history-inline-link:hover {
+  text-decoration: underline;
+}
+
+

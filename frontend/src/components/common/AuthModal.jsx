@@ -24,6 +24,8 @@ export default function AuthModal({ defaultTab = 'login' }) {
   /* login form */
   const [loginForm, setLoginForm] = useState({ username: '', password: '' });
   const [showLoginPw, setShowLoginPw] = useState(false);
+  const [showForgotInfo, setShowForgotInfo] = useState(false);
+  const [showTermsInfo, setShowTermsInfo] = useState(false);
 
   /* register form */
   const [regForm, setRegForm] = useState({
@@ -88,6 +90,40 @@ export default function AuthModal({ defaultTab = 'login' }) {
     setGlobalError('');
     setFieldErrors({});
 
+    const cleanFirst = regForm.first_name.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s+/g, ' ').trim();
+    const cleanLast = regForm.last_name.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s+/g, ' ').trim();
+    const cleanUsername = regForm.username.trim();
+    const cleanEmail = regForm.email.trim().toLowerCase();
+    const cleanPhone = regForm.phone.replace(/[^\d+]/g, '');
+
+    const clientErrors = {};
+    if (!cleanFirst || cleanFirst.length < 2 || cleanFirst.length > 50 || !/^[\p{L}\p{M}\s]+$/u.test(cleanFirst)) {
+      clientErrors.first_name = 'Họ phải từ 2–50 ký tự, chỉ gồm chữ cái và khoảng trắng.';
+    }
+    if (cleanLast && (cleanLast.length > 50 || !/^[\p{L}\p{M}\s]+$/u.test(cleanLast))) {
+      clientErrors.last_name = 'Tên tối đa 50 ký tự, chỉ gồm chữ cái và khoảng trắng.';
+    }
+    if (!cleanUsername || cleanUsername.length < 3 || !/^[a-zA-Z0-9_.+-]+$/.test(cleanUsername)) {
+      clientErrors.username = 'Tên đăng nhập tối thiểu 3 ký tự (chữ không dấu, số hoặc _ . -).';
+    }
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/.test(cleanEmail)) {
+      clientErrors.email = 'Địa chỉ email không đúng định dạng.';
+    }
+    if (cleanPhone && !/^(0|\+84)((3|5|7|8|9)[0-9]{8}|2[0-9]{9})$/.test(cleanPhone)) {
+      clientErrors.phone = 'Số điện thoại không hợp lệ (ví dụ: 0901234567 hoặc +84901234567).';
+    }
+    if (!regForm.password || regForm.password.length < 8) {
+      clientErrors.password = 'Mật khẩu phải có ít nhất 8 ký tự.';
+    } else if (regForm.password !== regForm.password2) {
+      clientErrors.password = 'Hai mật khẩu không khớp.';
+    }
+
+    if (Object.keys(clientErrors).length > 0) {
+      setFieldErrors(clientErrors);
+      setGlobalError('Vui lòng kiểm tra lại các trường thông tin bên dưới.');
+      return;
+    }
+
     if (!agreedTerms) {
       setGlobalError('Bạn cần đồng ý với Điều khoản sử dụng.');
       return;
@@ -95,10 +131,17 @@ export default function AuthModal({ defaultTab = 'login' }) {
 
     setLoading(true);
     try {
-      await register(regForm);
+      await register({
+        ...regForm,
+        first_name: cleanFirst,
+        last_name: cleanLast,
+        username: cleanUsername,
+        email: cleanEmail,
+        phone: cleanPhone,
+      });
       setSuccessMsg('Đăng ký thành công! Đang đăng nhập…');
       setTimeout(() => {
-        login({ username: regForm.username, password: regForm.password })
+        login({ username: cleanUsername, password: regForm.password })
           .then(() => closeAuthModal())
           .catch(() => switchTab('login'));
       }, 800);
@@ -266,8 +309,29 @@ export default function AuthModal({ defaultTab = 'login' }) {
                 </div>
 
                 <div className="auth-forgot">
-                  <a href="#forgot">Quên mật khẩu?</a>
+                  <button
+                    type="button"
+                    onClick={() => setShowForgotInfo(v => !v)}
+                    style={{ background: 'none', border: 'none', color: '#0ea5e9', fontSize: 13, fontWeight: 600, cursor: 'pointer', padding: 0 }}
+                  >
+                    Quên mật khẩu?
+                  </button>
                 </div>
+
+                {showForgotInfo && (
+                  <div style={{
+                    background: '#eff6ff',
+                    border: '1px solid #bfdbfe',
+                    borderRadius: 8,
+                    padding: '10px 12px',
+                    marginBottom: 14,
+                    fontSize: 12.5,
+                    color: '#1e40af',
+                    lineHeight: 1.5
+                  }}>
+                    💡 <strong>Hỗ trợ lấy lại mật khẩu:</strong> Bạn có thể bấm <strong>Đăng nhập bằng Google</strong> (nếu dùng cùng Gmail), hoặc nhắn qua khung <strong>Chat 24/7</strong> / gọi Hotline <strong>1900 6868</strong> để Quản trị viên cấp lại mật khẩu mới qua Email ngay lập tức!
+                  </div>
+                )}
 
                 <button
                   type="submit"
@@ -334,8 +398,13 @@ export default function AuthModal({ defaultTab = 'login' }) {
                         id="reg-first"
                         type="text"
                         placeholder="Họ"
+                        maxLength={50}
                         value={regForm.first_name}
-                        onChange={e => setRegForm(f => ({ ...f, first_name: e.target.value }))}
+                        onChange={e => {
+                          const v = e.target.value.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s{2,}/g, ' ');
+                          setRegForm(f => ({ ...f, first_name: v }));
+                          if (fieldErrors.first_name) setFieldErrors(fe => ({ ...fe, first_name: '' }));
+                        }}
                         className={fieldErrors.first_name ? 'error' : ''}
                       />
                     </div>
@@ -348,10 +417,17 @@ export default function AuthModal({ defaultTab = 'login' }) {
                         id="reg-last"
                         type="text"
                         placeholder="Tên"
+                        maxLength={50}
                         value={regForm.last_name}
-                        onChange={e => setRegForm(f => ({ ...f, last_name: e.target.value }))}
+                        onChange={e => {
+                          const v = e.target.value.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s{2,}/g, ' ');
+                          setRegForm(f => ({ ...f, last_name: v }));
+                          if (fieldErrors.last_name) setFieldErrors(fe => ({ ...fe, last_name: '' }));
+                        }}
+                        className={fieldErrors.last_name ? 'error' : ''}
                       />
                     </div>
+                    {fieldErrors.last_name && <div className="auth-field-error">⚠ {fieldErrors.last_name}</div>}
                   </div>
                 </div>
 
@@ -394,11 +470,19 @@ export default function AuthModal({ defaultTab = 'login' }) {
                     <input
                       id="reg-phone"
                       type="tel"
-                      placeholder="0912 345 678"
+                      inputMode="tel"
+                      maxLength={12}
+                      placeholder="0912345678"
                       value={regForm.phone}
-                      onChange={e => setRegForm(f => ({ ...f, phone: e.target.value }))}
+                      onChange={e => {
+                        const v = e.target.value.replace(/[^\d+]/g, '').replace(/(?!^)\+/g, '');
+                        setRegForm(f => ({ ...f, phone: v }));
+                        if (fieldErrors.phone) setFieldErrors(fe => ({ ...fe, phone: '' }));
+                      }}
+                      className={fieldErrors.phone ? 'error' : ''}
                     />
                   </div>
+                  {fieldErrors.phone && <div className="auth-field-error">⚠ {fieldErrors.phone}</div>}
                 </div>
 
                 {/* Password row */}
@@ -450,10 +534,31 @@ export default function AuthModal({ defaultTab = 'login' }) {
                     onChange={e => setAgreedTerms(e.target.checked)}
                   />
                   <span>
-                    Tôi đồng ý với <a href="#terms">Điều khoản sử dụng</a> và{' '}
-                    <a href="#privacy">Chính sách bảo mật</a>
+                    Tôi đồng ý với{' '}
+                    <button
+                      type="button"
+                      onClick={() => setShowTermsInfo(v => !v)}
+                      style={{ background: 'none', border: 'none', color: '#0ea5e9', fontWeight: 600, cursor: 'pointer', padding: 0, textDecoration: 'underline', fontSize: 'inherit' }}
+                    >
+                      Điều khoản sử dụng & Chính sách bảo mật
+                    </button>
                   </span>
                 </div>
+
+                {showTermsInfo && (
+                  <div style={{
+                    background: '#f8fafc',
+                    border: '1px solid #e2e8f0',
+                    borderRadius: 8,
+                    padding: '9px 12px',
+                    marginBottom: 12,
+                    fontSize: 12,
+                    color: '#475569',
+                    lineHeight: 1.5
+                  }}>
+                    🛡️ Thông tin cá nhân của bạn chỉ dùng để xác nhận vé điện tử, liên hệ điều hành tour và bảo mật tuyệt đối theo quy định của Tourism Vietnam.
+                  </div>
+                )}
 
                 <button
                   type="submit"

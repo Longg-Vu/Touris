@@ -76,14 +76,34 @@ function ProfilePage() {
 
   /* ── save profile ────────────────── */
   const handleSaveProfile = async () => {
+    const cleanFirst = firstName.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s+/g, ' ').trim();
+    const cleanLast = lastName.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s+/g, ' ').trim();
+    const cleanPhone = phone.replace(/[^\d+]/g, '');
+
+    if (!cleanFirst || cleanFirst.length < 2 || cleanFirst.length > 50 || !/^[\p{L}\p{M}\s]+$/u.test(cleanFirst)) {
+      setSaveErr('Họ phải có từ 2–50 ký tự, chỉ gồm chữ cái và khoảng trắng.');
+      return;
+    }
+    if (cleanLast && (cleanLast.length > 50 || !/^[\p{L}\p{M}\s]+$/u.test(cleanLast))) {
+      setSaveErr('Tên tối đa 50 ký tự, chỉ gồm chữ cái và khoảng trắng.');
+      return;
+    }
+    if (cleanPhone && !/^(0|\+84)((3|5|7|8|9)[0-9]{8}|2[0-9]{9})$/.test(cleanPhone)) {
+      setSaveErr('Số điện thoại không hợp lệ (ví dụ: 0901234567 hoặc +84901234567).');
+      return;
+    }
+
     setSaving(true); setSaveErr(''); setSaveMsg('');
     try {
       const res = await authAPI.updateProfile({
-        first_name: firstName.trim(),
-        last_name:  lastName.trim(),
-        phone:      phone.trim(),
+        first_name: cleanFirst,
+        last_name:  cleanLast,
+        phone:      cleanPhone,
       });
       setProfile(res.data);
+      setFirstName(cleanFirst);
+      setLastName(cleanLast);
+      setPhone(cleanPhone);
       setSaveMsg('✅ Lưu thông tin thành công!');
       setEditMode(false);
     } catch (err) {
@@ -378,20 +398,22 @@ function ProfilePage() {
                   {editMode
                     ? <input
                         className="pp-input"
+                        maxLength={50}
                         value={firstName}
-                        onChange={e => setFirstName(e.target.value)}
+                        onChange={e => setFirstName(e.target.value.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s{2,}/g, ' '))}
                         placeholder="Nguyễn"
                       />
                     : <div className="pp-info-value">{profile.first_name || '—'}</div>
                   }
                 </div>
                 <div className="pp-info-item">
-                  <label className="pp-info-label">Tên *</label>
+                  <label className="pp-info-label">Tên</label>
                   {editMode
                     ? <input
                         className="pp-input"
+                        maxLength={50}
                         value={lastName}
-                        onChange={e => setLastName(e.target.value)}
+                        onChange={e => setLastName(e.target.value.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s{2,}/g, ' '))}
                         placeholder="Văn A"
                       />
                     : <div className="pp-info-value">{profile.last_name || '—'}</div>
@@ -402,8 +424,11 @@ function ProfilePage() {
                   {editMode
                     ? <input
                         className="pp-input"
+                        type="tel"
+                        inputMode="tel"
+                        maxLength={12}
                         value={phone}
-                        onChange={e => setPhone(e.target.value)}
+                        onChange={e => setPhone(e.target.value.replace(/[^\d+]/g, '').replace(/(?!^)\+/g, ''))}
                         placeholder="0901234567"
                       />
                     : <div className="pp-info-value">{profile.phone || '—'}</div>

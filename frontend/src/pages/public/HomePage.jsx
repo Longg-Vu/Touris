@@ -843,14 +843,14 @@ function HomePage() {
       {/* Thanh tìm kiếm nhanh & Danh mục nổi */}
       <HeroQuickSearch />
 
-      {/* Bạn muốn đi chơi ở đâu ? - Klook style */}
-      <TopDestinations />
+      {/* Tour Đang Giảm Giá (Sale) - Đưa lên đầu trang chủ */}
+      <SaleToursSlider />
 
       {/* Tour Yêu Thích Của Bạn - Chỉ hiện khi có tour lưu */}
       <FavoriteToursSlider />
 
-      {/* Tour Đang Giảm Giá (Sale) - Kiểu Tour Yêu Thích */}
-      <SaleToursSlider />
+      {/* Bạn muốn đi chơi ở đâu ? - Klook style */}
+      <TopDestinations />
 
       {/* Tour Nổi Bật - Klook style */}
       <FeaturedTours />

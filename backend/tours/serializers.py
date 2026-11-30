@@ -90,22 +90,11 @@ class TourDetailSerializer(serializers.ModelSerializer):
     rating = serializers.DecimalField(max_digits=3, decimal_places=1)
     guide = serializers.SerializerMethodField(read_only=True)
     sale_price = serializers.SerializerMethodField(read_only=True)
-    current_booked_guests = serializers.SerializerMethodField(read_only=True)
-    remaining_seats = serializers.SerializerMethodField(read_only=True)
 
     def get_sale_price(self, obj):
         if (obj.is_priority_sale or (obj.sale_percent or 0) > 0) and (obj.sale_percent or 0) > 0:
             return round(float(obj.price_adult) * (100 - obj.sale_percent) / 100)
         return float(obj.price_adult)
-
-    def get_current_booked_guests(self, obj):
-        active_bookings = obj.bookings.exclude(status='cancelled')
-        return sum(b.num_adults + b.num_children for b in active_bookings)
-
-    def get_remaining_seats(self, obj):
-        target = obj.target_participants or 20
-        booked = self.get_current_booked_guests(obj)
-        return max(0, target - booked)
 
     def get_guide(self, obj):
         if not obj.guide:
@@ -133,8 +122,6 @@ class TourDetailSerializer(serializers.ModelSerializer):
             'review_count',
             'booked_count',
             'target_participants',
-            'current_booked_guests',
-            'remaining_seats',
             'tags',
             'highlights',
             'itinerary',
@@ -167,6 +154,15 @@ class AdminTourSerializer(serializers.ModelSerializer):
     has_shortage            = serializers.SerializerMethodField(read_only=True)
     active_bookings_count   = serializers.SerializerMethodField(read_only=True)
     next_travel_date        = serializers.SerializerMethodField(read_only=True)
+    next_travel_date_short  = serializers.SerializerMethodField(read_only=True)
+    other_departures_count  = serializers.SerializerMethodField(read_only=True)
+    completed_guests_total      = serializers.SerializerMethodField(read_only=True)
+    completed_bookings_count    = serializers.SerializerMethodField(read_only=True)
+    completed_departures_count  = serializers.SerializerMethodField(read_only=True)
+    last_completed_date_short   = serializers.SerializerMethodField(read_only=True)
+    last_completed_date_display = serializers.SerializerMethodField(read_only=True)
+    completed_customer_names    = serializers.SerializerMethodField(read_only=True)
+    completed_customers_more    = serializers.SerializerMethodField(read_only=True)
     sale_price              = serializers.SerializerMethodField(read_only=True)
 
     def get_sale_price(self, obj):
@@ -199,6 +195,15 @@ class AdminTourSerializer(serializers.ModelSerializer):
             'has_shortage',
             'active_bookings_count',
             'next_travel_date',
+            'next_travel_date_short',
+            'other_departures_count',
+            'completed_guests_total',
+            'completed_bookings_count',
+            'completed_departures_count',
+            'last_completed_date_short',
+            'last_completed_date_display',
+            'completed_customer_names',
+            'completed_customers_more',
             'tags',
             'highlights',
             'itinerary',
@@ -253,49 +258,75 @@ class AdminTourSerializer(serializers.ModelSerializer):
         full = f"{obj.guide.first_name} {obj.guide.last_name}".strip()
         return full if full else obj.guide.username
 
-    def _get_active_bookings(self, obj):
-        if hasattr(obj, '_prefetched_objects_cache') and 'bookings' in obj._prefetched_objects_cache:
-            return [b for b in obj.bookings.all() if b.status != 'cancelled']
-        return list(obj.bookings.exclude(status='cancelled'))
+    def _get_departures_summary(self, obj):
+        """
+        Tính và cache toàn bộ thống kê đợt sắp tới + lịch sử đã đi
+        dùng chung 1 nguồn chuẩn với Dashboard và Modal Tiến độ đoàn.
+        """
+        if not hasattr(obj, '_cached_departures_summary'):
+            from bookings.services import get_upcoming_departures_summary
+            if hasattr(obj, '_prefetched_objects_cache') and 'bookings' in obj._prefetched_objects_cache:
+                bookings_list = list(obj.bookings.all())
+            else:
+                bookings_list = None
+            obj._cached_departures_summary = get_upcoming_departures_summary(
+                obj, bookings_iterable=bookings_list
+            )
+        return obj._cached_departures_summary
+
+    def _get_primary_departure(self, obj):
+        return self._get_departures_summary(obj)['primary']
+
+    def _get_history_summary(self, obj):
+        return self._get_departures_summary(obj)['history_summary']
 
     def get_current_booked_guests(self, obj):
-        bookings = self._get_active_bookings(obj)
-        return sum(b.num_adults + b.num_children for b in bookings)
+        return self._get_primary_departure(obj)['booked_guests']
 
     def get_confirmed_booked_guests(self, obj):
-        bookings = self._get_active_bookings(obj)
-        return sum(b.num_adults + b.num_children for b in bookings if b.status in ['confirmed', 'completed'])
+        return self._get_primary_departure(obj)['confirmed_guests']
 
     def get_remaining_needed(self, obj):
-        target = obj.target_participants or 20
-        booked = self.get_current_booked_guests(obj)
-        return max(0, target - booked)
+        return self._get_primary_departure(obj)['remaining_needed']
 
     def get_fill_rate(self, obj):
-        target = obj.target_participants or 20
-        if target <= 0:
-            return 100
-        booked = self.get_current_booked_guests(obj)
-        return min(100, round((booked / target) * 100))
+        return self._get_primary_departure(obj)['fill_rate']
 
     def get_has_shortage(self, obj):
-        target = obj.target_participants or 20
-        booked = self.get_current_booked_guests(obj)
-        return booked < target
+        return self._get_primary_departure(obj)['has_shortage']
 
     def get_active_bookings_count(self, obj):
-        return len(self._get_active_bookings(obj))
+        return self._get_primary_departure(obj)['bookings_count']
 
     def get_next_travel_date(self, obj):
-        from django.utils import timezone
-        today = timezone.now().date()
-        bookings = self._get_active_bookings(obj)
-        future_dates = [b.travel_date for b in bookings if b.travel_date >= today]
-        if future_dates:
-            return str(min(future_dates))
-        if bookings:
-            return str(max(b.travel_date for b in bookings))
-        return None
+        return self._get_primary_departure(obj)['date']
+
+    def get_next_travel_date_short(self, obj):
+        return self._get_primary_departure(obj)['date_short']
+
+    def get_other_departures_count(self, obj):
+        return self._get_primary_departure(obj)['other_departures_count']
+
+    def get_completed_guests_total(self, obj):
+        return self._get_history_summary(obj)['total_guests']
+
+    def get_completed_bookings_count(self, obj):
+        return self._get_history_summary(obj)['bookings_count']
+
+    def get_completed_departures_count(self, obj):
+        return self._get_history_summary(obj)['departures_count']
+
+    def get_last_completed_date_short(self, obj):
+        return self._get_history_summary(obj)['last_date_short']
+
+    def get_last_completed_date_display(self, obj):
+        return self._get_history_summary(obj)['last_date_display']
+
+    def get_completed_customer_names(self, obj):
+        return self._get_history_summary(obj)['customer_names']
+
+    def get_completed_customers_more(self, obj):
+        return self._get_history_summary(obj)['customers_more']
 
 
 class SaleAlertSerializer(serializers.ModelSerializer):

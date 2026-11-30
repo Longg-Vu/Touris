@@ -220,7 +220,20 @@ function DashboardPage() {
 
                     <div className="db-priority-card-progress">
                       <div className="db-priority-progress-labels">
-                        <span>Tiến độ khách:</span>
+                        <span>
+                          {t.next_travel_date_short ? (
+                            <>
+                              📅 Đợt <strong>{t.next_travel_date_short}</strong>
+                              {t.other_departures_count > 0 && (
+                                <span style={{ marginLeft: 5, fontSize: '0.72rem', color: '#6d28d9', fontWeight: 700 }}>
+                                  (+{t.other_departures_count} đợt)
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            'Chưa có đợt sắp đi:'
+                          )}
+                        </span>
                         <strong>{t.current_booked_guests} / {t.target_participants} khách ({t.fill_rate}%)</strong>
                       </div>
                       <div className="db-priority-progress-bar">
@@ -229,16 +242,22 @@ function DashboardPage() {
                           style={{ width: `${t.fill_rate}%` }}
                         />
                       </div>
-                      <div className="db-priority-shortage-alert">
-                        ⚠️ Còn thiếu: <strong>{t.remaining_needed} khách</strong> để đạt chỉ tiêu đoàn!
-                      </div>
+                      {t.remaining_needed > 0 ? (
+                        <div className="db-priority-shortage-alert">
+                          ⚠️ Còn thiếu: <strong>{t.remaining_needed} khách</strong> để đạt chỉ tiêu đoàn!
+                        </div>
+                      ) : (
+                        <div className="db-priority-shortage-alert" style={{ color: '#15803d', background: '#dcfce7', borderColor: '#bbf7d0' }}>
+                          ✅ Đợt này đã đủ <strong>{t.target_participants} khách</strong> — có thể tắt Sale / gỡ cờ!
+                        </div>
+                      )}
                     </div>
 
                     <div className="db-priority-card-actions">
                       <button
                         type="button"
                         className="db-priority-action-btn"
-                        onClick={() => navigate(`/admin/tours?manifest=${t.id}&search=${encodeURIComponent(t.name)}&time_filter=all`)}
+                        onClick={() => navigate(`/admin/tours?manifest=${t.id}&time_filter=all`)}
                       >
                         📋 Xem danh sách đoàn & hỗ trợ →
                       </button>

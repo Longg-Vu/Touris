@@ -31,6 +31,7 @@ from rest_framework.pagination import PageNumberPagination
 
 from accounts.permissions import IsStaffOrSuperUser
 from .models import Booking, ConsultationRequest
+from .services import auto_complete_past_bookings, get_upcoming_departures_summary
 from .serializers import (
     BookingCreateSerializer,
     BookingListSerializer,
@@ -128,6 +129,7 @@ class BookingViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         """Mỗi user chỉ thấy và thao tác trên booking của chính họ."""
         if self.request.user and self.request.user.is_authenticated:
+            auto_complete_past_bookings()  # Tự hoàn thành đơn đã qua ngày đi (quét tối đa 5 phút/lần)
             return Booking.objects.filter(user=self.request.user).select_related('tour')
         if self.action == 'pay':
             return Booking.objects.filter(status=Booking.STATUS_PENDING).select_related('tour')
@@ -315,6 +317,7 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
         - HDV: chỉ thấy đơn được gán mình (assigned_guide=me)
                HOẶC đơn chưa có assigned_guide nhưng tour do mình dẫn.
         """
+        auto_complete_past_bookings()  # Tự hoàn thành đơn đã qua ngày đi (quét tối đa 5 phút/lần)
         qs = Booking.objects.select_related(
             'user', 'tour', 'tour__guide', 'assigned_guide'
         ).order_by('-created_at')
@@ -359,6 +362,7 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
         tôn trọng quyền Admin / HDV và bộ lọc tìm kiếm / HDV.
         """
         user = request.user
+        auto_complete_past_bookings()
         qs = Booking.objects.all()
 
         if not user.is_superuser:
@@ -498,9 +502,10 @@ def dashboard_stats(request):
     from tours.models import Tour
     from accounts.models import User
 
-    now = timezone.now()
+    now = timezone.localtime()
     user = request.user
     is_admin = user.is_superuser
+    auto_complete_past_bookings()  # Đồng bộ trạng thái đơn đã qua ngày đi trước khi thống kê
 
     # Lọc dữ liệu cơ sở theo vai trò
     if is_admin:
@@ -592,18 +597,24 @@ def dashboard_stats(request):
     ).data
 
     # ── Danh sách các tour cần đẩy Sale gấp (Cảnh báo từ HDV) ──
-    priority_qs = Tour.objects.filter(is_priority_sale=True, is_active=True).select_related('guide')
+    priority_qs = (
+        Tour.objects
+        .filter(is_priority_sale=True, is_active=True)
+        .select_related('guide')
+        .prefetch_related('bookings')
+    )
     if not is_admin:
         priority_qs = priority_qs.filter(guide=user)
 
     priority_sale_tours = []
     for t in priority_qs[:10]:
-        t_bookings = t.bookings.exclude(status=Booking.STATUS_CANCELLED)
-        target = t.target_participants or 20
-        booked = sum(b.num_adults + b.num_children for b in t_bookings)
-        remaining = max(0, target - booked)
-        fill = min(100, round((booked / target) * 100)) if target > 0 else 100
-        
+        summary = get_upcoming_departures_summary(t, bookings_iterable=list(t.bookings.all()))
+        primary = summary['primary']
+        target = primary['target_participants']
+        booked = primary['booked_guests']
+        remaining = primary['remaining_needed']
+        fill = primary['fill_rate']
+
         last_alert_str = None
         if t.last_sale_alert_at:
             local_dt = timezone.localtime(t.last_sale_alert_at)
@@ -624,6 +635,10 @@ def dashboard_stats(request):
             'current_booked_guests': booked,
             'remaining_needed': remaining,
             'fill_rate': fill,
+            'next_travel_date': primary['date'],
+            'next_travel_date_short': primary['date_short'],
+            'next_travel_date_display': primary['date_display'],
+            'other_departures_count': primary['other_departures_count'],
             'last_sale_alert_at': t.last_sale_alert_at.isoformat() if t.last_sale_alert_at else None,
             'last_sale_alert_display': last_alert_str,
         })
