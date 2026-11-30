@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { bookingAPI } from '../../api/services';
+import { bookingAPI, paymentAPI } from '../../api/services';
 import { useAuth } from '../../context/AuthContext';
 import './MyBookingsPage.css';
 
@@ -11,6 +11,14 @@ const STATUS_CONFIG = {
   confirmed: { label: 'Đã xác nhận',  color: '#10b981', bg: '#f0fdf4', icon: '✅' },
   cancelled: { label: 'Đã huỷ',       color: '#ef4444', bg: '#fef2f2', icon: '❌' },
   completed: { label: 'Hoàn thành',   color: '#6366f1', bg: '#eef2ff', icon: '🎉' },
+};
+
+const PAYMENT_STATUS_BADGE = {
+  unpaid:         { label: 'Chưa thanh toán',     color: '#b45309', bg: '#fef3c7', icon: '⏳' },
+  pending:        { label: 'Chờ thanh toán',      color: '#0369a1', bg: '#e0f2fe', icon: '🕒' },
+  paid:           { label: 'Đã thanh toán',       color: '#15803d', bg: '#dcfce7', icon: '💳' },
+  refund_pending: { label: 'Chờ hoàn tiền',       color: '#7c3aed', bg: '#f3e8ff', icon: '💸' },
+  refunded:       { label: 'Đã hoàn tiền',        color: '#0f766e', bg: '#ccfbf1', icon: '✅' },
 };
 
 export default function MyBookingsPage() {
@@ -28,10 +36,8 @@ export default function MyBookingsPage() {
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError]     = useState('');
 
-  // Modal thanh toán QR cho đơn Pending
-  const [payModalBooking, setPayModalBooking] = useState(null);
-  const [payingLoading, setPayingLoading]     = useState(false);
-  const [paySuccessMsg, setPaySuccessMsg]     = useState('');
+  // Thanh toán lại qua cổng VNPay cho đơn chưa thanh toán
+  const [payingBookingId, setPayingBookingId] = useState(null);
 
   useEffect(() => {
     try {
@@ -116,30 +122,23 @@ export default function MyBookingsPage() {
     }
   };
 
-  // Xác nhận đã chuyển khoản cho đơn Pending (VietQR)
-  const handleConfirmPayment = async () => {
-    if (!payModalBooking) return;
-    setPayingLoading(true);
+  // Chuyển sang cổng thanh toán VNPay cho đơn Pending chưa thanh toán
+  const handlePayWithVNPay = async (booking) => {
+    if (!booking?.id || payingBookingId) return;
+    setPayingBookingId(booking.id);
     try {
-      const res = await bookingAPI.pay(payModalBooking.id, 'bank_transfer');
-      const updatedBooking = res.data?.booking || { ...payModalBooking, status: 'confirmed' };
-      setBookings(prev => prev.map(b => b.id === payModalBooking.id ? updatedBooking : b));
-
-      // Cập nhật cả localStorage
-      try {
-        const local = JSON.parse(localStorage.getItem('guest_bookings') || '[]');
-        localStorage.setItem('guest_bookings', JSON.stringify(local.map(b => b.id === payModalBooking.id ? { ...b, status: 'confirmed' } : b)));
-      } catch {}
-
-      setPaySuccessMsg('Xác nhận thanh toán thành công! Trạng thái đơn đã được cập nhật.');
-      setTimeout(() => {
-        setPayModalBooking(null);
-        setPaySuccessMsg('');
-      }, 1500);
+      const res = await paymentAPI.createVNPay(booking.id, {
+        booking_code: booking.booking_code || '',
+      });
+      if (res.data?.payment_url) {
+        window.location.href = res.data.payment_url;
+        return;
+      }
+      alert('Không thể khởi tạo đường dẫn thanh toán VNPay.');
     } catch (err) {
-      alert(err.response?.data?.detail || 'Thanh toán thất bại. Vui lòng thử lại.');
+      alert(`⚠️ ${err.response?.data?.detail || 'Không thể kết nối cổng thanh toán VNPay.'}`);
     } finally {
-      setPayingLoading(false);
+      setPayingBookingId(null);
     }
   };
 
@@ -275,12 +274,31 @@ export default function MyBookingsPage() {
           <div className="mb-list">
             {filtered.map(booking => {
               const sc = STATUS_CONFIG[booking.status] || STATUS_CONFIG.pending;
+              const payBadge = PAYMENT_STATUS_BADGE[booking.payment_status] || PAYMENT_STATUS_BADGE.unpaid;
+              const txn = booking.latest_transaction;
+              const methodSuffix = booking.payment_method === 'vnpay'
+                ? ` (VNPay${txn?.bank_code ? ` - ${txn.bank_code}` : ''})`
+                : (booking.payment_method === 'cash' ? ' (Tiền mặt)' : '');
               return (
                 <div key={booking.id} className="mb-card">
-                  {/* Status badge */}
-                  <div className="mb-card-status" style={{ background: sc.bg, color: sc.color }}>
-                    <span>{sc.icon}</span>
-                    <span>{sc.label}</span>
+                  {/* Status badge + Payment status badge */}
+                  <div className="mb-card-status" style={{ background: sc.bg, color: sc.color, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span>{sc.icon}</span>
+                      <span>{sc.label}</span>
+                    </div>
+                    <span style={{
+                      fontSize: 12,
+                      fontWeight: 700,
+                      padding: '3px 10px',
+                      borderRadius: 999,
+                      background: payBadge.bg,
+                      color: payBadge.color,
+                    }}>
+                      {payBadge.icon} {booking.payment_method === 'cash' && booking.payment_status === 'pending'
+                        ? 'Chờ thu tiền mặt tại văn phòng'
+                        : `${payBadge.label}${booking.payment_status === 'paid' ? methodSuffix : ''}`}
+                    </span>
                   </div>
 
                   <div className="mb-card-body">
@@ -324,12 +342,23 @@ export default function MyBookingsPage() {
                           <span className="mb-meta-val mb-price">{fmt(booking.total_price)}</span>
                         </div>
                         <div className="mb-meta-item">
-                          <span className="mb-meta-label">🕐 Đặt lúc</span>
+                          <span className="mb-meta-label">
+                            {booking.status === 'pending' && booking.expires_at ? '⏱️ Hạn giữ chỗ' : '🕐 Đặt lúc'}
+                          </span>
                           <span className="mb-meta-val">
-                            {booking.created_at ? new Date(booking.created_at).toLocaleDateString('vi-VN') : 'Gần đây'}
+                            {booking.status === 'pending' && booking.expires_at
+                              ? new Date(booking.expires_at).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' })
+                              : (booking.created_at ? new Date(booking.created_at).toLocaleDateString('vi-VN') : 'Gần đây')}
                           </span>
                         </div>
                       </div>
+
+                      {txn?.provider_txn_no && booking.payment_status === 'paid' && (
+                        <div style={{ fontSize: 12, color: '#0369a1', marginTop: 6 }}>
+                          🧾 Mã giao dịch VNPay: <strong>{txn.provider_txn_no}</strong>
+                          {txn.bank_code ? ` · Ngân hàng ${txn.bank_code}` : ''}
+                        </div>
+                      )}
 
                       {booking.special_request && (
                         <div className="mb-special-req">
@@ -344,25 +373,27 @@ export default function MyBookingsPage() {
                     <Link to={`/tours/${booking.tour}`} className="mb-btn-outline">
                       Xem tour
                     </Link>
-                    {booking.status === 'pending' && (
+                    {booking.status === 'pending' && booking.payment_status !== 'paid' && (
                       <button
                         type="button"
+                        disabled={payingBookingId === booking.id}
                         style={{
-                          background: '#0284c7',
+                          background: 'linear-gradient(135deg, #0284c7 0%, #2563eb 100%)',
                           color: '#fff',
                           border: 'none',
                           borderRadius: 8,
                           padding: '8px 14px',
                           fontSize: 13,
                           fontWeight: 600,
-                          cursor: 'pointer',
+                          cursor: payingBookingId === booking.id ? 'not-allowed' : 'pointer',
+                          opacity: payingBookingId === booking.id ? 0.65 : 1,
                           display: 'inline-flex',
                           alignItems: 'center',
                           gap: 6
                         }}
-                        onClick={() => setPayModalBooking(booking)}
+                        onClick={() => handlePayWithVNPay(booking)}
                       >
-                        💳 Thanh toán ngay (VietQR)
+                        {payingBookingId === booking.id ? '⏳ Đang chuyển sang VNPay...' : '💳 Thanh toán qua VNPay'}
                       </button>
                     )}
                     {booking.status === 'completed' && (
@@ -400,116 +431,6 @@ export default function MyBookingsPage() {
           </>
         )}
       </div>
-
-      {/* ── Modal thanh toán VietQR dành cho đơn Chờ xác nhận ── */}
-      {payModalBooking && (
-        <div style={{
-          position: 'fixed',
-          inset: 0,
-          background: 'rgba(15, 23, 42, 0.65)',
-          display: 'flex',
-          justifyContent: 'center',
-          alignItems: 'center',
-          zIndex: 9999,
-          padding: 16
-        }} onClick={() => setPayModalBooking(null)}>
-          <div style={{
-            background: '#ffffff',
-            borderRadius: 16,
-            maxWidth: 480,
-            width: '100%',
-            padding: 24,
-            boxShadow: '0 20px 25px -5px rgba(0, 0, 0, 0.2)',
-            position: 'relative'
-          }} onClick={e => e.stopPropagation()}>
-            <button
-              onClick={() => setPayModalBooking(null)}
-              style={{
-                position: 'absolute',
-                top: 16,
-                right: 16,
-                background: 'none',
-                border: 'none',
-                fontSize: 20,
-                cursor: 'pointer',
-                color: '#64748b'
-              }}
-            >
-              ✕
-            </button>
-
-            <h3 style={{ margin: '0 0 6px', fontSize: 18, color: '#0f172a' }}>
-              💳 Thanh toán đơn #{payModalBooking.id}
-            </h3>
-            <p style={{ margin: '0 0 16px', fontSize: 13, color: '#64748b' }}>
-              {payModalBooking.tour_title} – Ngày đi: {payModalBooking.travel_date}
-            </p>
-
-            {paySuccessMsg ? (
-              <div style={{ background: '#ecfdf5', color: '#065f46', padding: 16, borderRadius: 8, textAlign: 'center', fontWeight: 600 }}>
-                ✅ {paySuccessMsg}
-              </div>
-            ) : (
-              <>
-                <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: 14, fontSize: 13, lineHeight: 1.8, marginBottom: 16 }}>
-                  <div>Ngân hàng: <strong>MB Bank (Quân Đội)</strong></div>
-                  <div>Số tài khoản: <strong>0797268696</strong></div>
-                  <div>Chủ TK: <strong>CONG TY DU LICH TOUR FOR YOU</strong></div>
-                  <div>Số tiền: <strong style={{ color: '#dc2626', fontSize: 16 }}>{fmt(payModalBooking.total_price)}</strong></div>
-                  <div>Cú pháp: <strong style={{ color: '#4f46e5', background: '#eef2ff', padding: '2px 8px', borderRadius: 4 }}>BOOKING {payModalBooking.id}</strong></div>
-                </div>
-
-                <div style={{ textAlign: 'center', marginBottom: 16 }}>
-                  <img
-                    src={`https://img.vietqr.io/image/MB-0797268696-compact2.png?amount=${payModalBooking.total_price}&addInfo=BOOKING${payModalBooking.id}&accountName=TOUR FOR YOU`}
-                    alt="VietQR thanh toán"
-                    style={{ maxWidth: 220, borderRadius: 8, border: '1px solid #e2e8f0' }}
-                  />
-                  <p style={{ fontSize: 12, color: '#64748b', margin: '6px 0 0' }}>
-                    📱 Quét mã QR bằng App ngân hàng bất kỳ để chuyển khoản tự động
-                  </p>
-                </div>
-
-                <div style={{ display: 'flex', gap: 10 }}>
-                  <button
-                    type="button"
-                    onClick={() => setPayModalBooking(null)}
-                    style={{
-                      flex: 1,
-                      padding: '10px',
-                      borderRadius: 8,
-                      border: '1px solid #cbd5e1',
-                      background: '#fff',
-                      fontSize: 14,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    Đóng
-                  </button>
-                  <button
-                    type="button"
-                    disabled={payingLoading}
-                    onClick={handleConfirmPayment}
-                    style={{
-                      flex: 2,
-                      padding: '10px',
-                      borderRadius: 8,
-                      border: 'none',
-                      background: '#10b981',
-                      color: '#fff',
-                      fontSize: 14,
-                      fontWeight: 600,
-                      cursor: 'pointer'
-                    }}
-                  >
-                    {payingLoading ? 'Đang xử lý...' : '✅ Xác nhận đã chuyển khoản'}
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

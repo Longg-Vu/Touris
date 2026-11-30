@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
-import { tourAPI, reviewAPI, bookingAPI, consultationAPI } from '../../api/services';
+import { tourAPI, reviewAPI, bookingAPI, paymentAPI, consultationAPI } from '../../api/services';
 import { useAuth } from '../../context/AuthContext';
 import { useFavorites } from '../../context/FavoritesContext';
 import './TourDetailPage.css';
@@ -94,7 +94,7 @@ function TourDetailPage() {
   const [showModal, setShowModal]       = useState(false);
   const [bookingStep, setBookingStep]   = useState('form');  // 'form' | 'submitting' | 'payment' | 'paying' | 'success' | 'error'
   const [bookingResult, setBookingResult] = useState(null);
-  const [payMethod, setPayMethod]       = useState('bank_transfer');
+  const [payMethod, setPayMethod]       = useState('vnpay');
   const [payError, setPayError]         = useState('');
   const [contactName, setContactName]   = useState('');
   const [contactPhone, setContactPhone] = useState('');
@@ -1434,7 +1434,7 @@ function TourDetailPage() {
                           special_request: specialReq.trim(),
                         });
                         setBookingResult(res.data);
-                        setPayMethod('bank_transfer');
+                        setPayMethod('vnpay');
                         setPayError('');
                         // Cập nhật lại số chỗ trống mới nhất của đúng ngày vừa đặt
                         refreshAvailability(date);
@@ -1494,21 +1494,31 @@ function TourDetailPage() {
               <div className="bm-payment">
                 <div className="bm-success-icon" style={{ fontSize: 40, marginBottom: 8 }}>🎫</div>
                 <h3 style={{ margin: '0 0 4px', color: '#1e293b' }}>Đặt tour thành công!</h3>
-                <p style={{ color: '#64748b', margin: '0 0 20px', fontSize: 14 }}>
+                <p style={{ color: '#64748b', margin: '0 0 18px', fontSize: 14 }}>
                   Mã đơn: <strong>#{bookingResult?.id}</strong> {bookingResult?.booking_code ? <span style={{ color: '#4f46e5', fontWeight: 700 }}>({bookingResult.booking_code})</span> : ''} – Chọn phương thức thanh toán
                 </p>
 
-                {/* Chọn phương thức */}
+                {/* Chọn phương thức thực tế: VNPay Online hoặc Tiền mặt tại văn phòng */}
                 <div className="bm-pay-methods">
                   {[
-                    { key: 'bank_transfer', icon: '🏦', label: 'Chuyển khoản ngân hàng (VietQR)', sub: 'Quét mã QR bên dưới' },
-                    { key: 'cash',          icon: '💵', label: 'Thanh toán tiền mặt tại văn phòng', sub: 'Mang mã đơn đến văn phòng' },
-                    { key: 'card',          icon: '💳', label: 'Thẻ tín dụng / Ghi nợ (Demo)', sub: 'Điền thông tin thẻ test' },
+                    {
+                      key: 'vnpay',
+                      icon: '🏦',
+                      label: 'Thanh toán trực tuyến qua VNPay',
+                      sub: 'Thẻ ATM nội địa, Ví VNPay, QR Pay, Visa/MasterCard — Xác nhận tức thời',
+                    },
+                    {
+                      key: 'cash',
+                      icon: '💵',
+                      label: 'Thanh toán tiền mặt tại văn phòng',
+                      sub: 'Giữ chỗ trong 24 giờ — Nhân viên xác nhận khi đóng tiền trực tiếp',
+                    },
                   ].map(m => (
                     <button
                       key={m.key}
+                      type="button"
                       className={`bm-pay-method-btn ${payMethod === m.key ? 'active' : ''}`}
-                      onClick={() => setPayMethod(m.key)}
+                      onClick={() => { setPayMethod(m.key); setPayError(''); }}
                     >
                       <span className="bm-pm-icon">{m.icon}</span>
                       <div>
@@ -1519,22 +1529,37 @@ function TourDetailPage() {
                   ))}
                 </div>
 
-                {/* VietQR demo khi chọn chuyển khoản */}
-                {payMethod === 'bank_transfer' && (
-                  <div className="bm-qr-box">
-                    <div className="bm-qr-info">
-                      <div className="bm-qr-row"><span>Ngân hàng:</span><strong>MB Bank – 0797268696</strong></div>
-                      <div className="bm-qr-row"><span>Chủ TK:</span><strong>CONG TY DU LICH TOUR FOR YOU</strong></div>
-                      <div className="bm-qr-row"><span>Số tiền:</span><strong style={{ color: '#ef4444' }}>{fmt(bookingResult?.total_price || totalPrice)}</strong></div>
-                      <div className="bm-qr-row"><span>Nội dung:</span><strong>BOOKING {bookingResult?.id}</strong></div>
+                {/* Thông tin cổng VNPay Sandbox */}
+                {payMethod === 'vnpay' && (
+                  <div style={{
+                    background: '#f8fafc',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: 12,
+                    padding: '14px 16px',
+                    textAlign: 'left',
+                    fontSize: 13,
+                    color: '#334155',
+                    lineHeight: 1.65,
+                    marginTop: 12,
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 8, paddingBottom: 8, borderBottom: '1px dashed #cbd5e1' }}>
+                      <span>Tổng tiền thanh toán:</span>
+                      <strong style={{ color: '#dc2626', fontSize: 16 }}>{fmt(bookingResult?.total_price || totalPrice)}</strong>
                     </div>
-                    <img
-                      src={`https://img.vietqr.io/image/MB-0797268696-compact2.png?amount=${bookingResult?.total_price || totalPrice}&addInfo=BOOKING${bookingResult?.id}&accountName=TOUR FOR YOU`}
-                      alt="VietQR thanh toán"
-                      className="bm-qr-img"
-                      onError={e => { e.target.style.display = 'none'; }}
-                    />
-                    <p className="bm-qr-note">📱 Mở app ngân hàng bất kỳ → Quét QR → Xác nhận chuyển khoản</p>
+                    <div>🔒 Bạn sẽ được chuyển đến cổng thanh toán bảo mật <strong>VNPay</strong> (xác thực chữ ký HMAC-SHA512).</div>
+                    <div>⏱️ Thời gian giữ chỗ thanh toán trực tuyến: <strong>15 phút</strong>.</div>
+                    <div style={{
+                      marginTop: 10,
+                      padding: '8px 10px',
+                      background: '#eff6ff',
+                      border: '1px solid #bfdbfe',
+                      borderRadius: 8,
+                      fontSize: 12,
+                      color: '#1e40af',
+                    }}>
+                      🧪 <strong>Thẻ NCB thử nghiệm (VNPay Sandbox):</strong><br />
+                      Số thẻ: <code>9704198526191432198</code> · Chủ thẻ: <code>NGUYEN VAN A</code> · Ngày PH: <code>07/15</code> · OTP: <code>123456</code>
+                    </div>
                   </div>
                 )}
 
@@ -1542,47 +1567,52 @@ function TourDetailPage() {
                   <div className="bm-cash-info">
                     <p>📍 Văn phòng công ty: <strong>123 Nguyễn Huệ, Quận 1, TP.HCM</strong></p>
                     <p>🕐 Giờ làm việc: Thứ 2 – Thứ 7, 8:00 – 18:00</p>
-                    <p>📞 Hotline: <strong>1900 1234</strong></p>
-                    <p style={{ color: '#f59e0b', fontWeight: 600 }}>Vui lòng mang mã đơn <strong>#{bookingResult?.id}</strong> khi đến thanh toán.</p>
+                    <p>📞 Hotline: <strong>1900 6868</strong></p>
+                    <p style={{ color: '#b45309', fontWeight: 600 }}>
+                      ⏳ Đơn giữ chỗ <strong>24 giờ</strong> ở trạng thái Chờ thu tiền mặt. Mang mã đơn <strong>{bookingResult?.booking_code || `#${bookingResult?.id}`}</strong> khi đến văn phòng để nhân viên xác nhận.
+                    </p>
                   </div>
                 )}
 
-                {payMethod === 'card' && (
-                  <div className="bm-card-demo">
-                    <p style={{ color: '#64748b', fontSize: 13, marginBottom: 12 }}>🧪 Chế độ test – Nhập thông tin bất kỳ để tiếp tục</p>
-                    <div className="bm-form">
-                      <div className="bm-field bm-field--full">
-                        <label className="bm-label">Số thẻ</label>
-                        <input className="bm-input" placeholder="4111 1111 1111 1111" readOnly value="4111 1111 1111 1111" />
-                      </div>
-                      <div className="bm-field"><label className="bm-label">Hết hạn</label><input className="bm-input" placeholder="12/28" readOnly value="12/28" /></div>
-                      <div className="bm-field"><label className="bm-label">CVV</label><input className="bm-input" placeholder="123" readOnly value="123" /></div>
-                    </div>
-                  </div>
-                )}
-
-                {payError && <div className="bm-error" style={{ marginTop: 12 }}>{payError}</div>}
+                {payError && <div className="bm-error" style={{ marginTop: 12 }}>⚠️ {payError}</div>}
 
                 <div className="bm-actions" style={{ marginTop: 16 }}>
-                  <button className="bm-btn-cancel" onClick={() => setBookingStep('pay_later_success')}>
+                  <button type="button" className="bm-btn-cancel" onClick={() => setBookingStep('pay_later_success')}>
                     Thanh toán sau
                   </button>
                   <button
+                    type="button"
                     className="bm-btn-confirm"
                     onClick={async () => {
                       setPayError('');
                       setBookingStep('paying');
                       try {
-                        await bookingAPI.pay(bookingResult.id, payMethod);
-                        setBookingStep('success');
+                        if (payMethod === 'vnpay') {
+                          const res = await paymentAPI.createVNPay(bookingResult.id, {
+                            booking_code: bookingResult.booking_code || '',
+                          });
+                          if (res.data?.payment_url) {
+                            window.location.href = res.data.payment_url;
+                            return;
+                          }
+                          throw new Error('Không nhận được đường dẫn thanh toán VNPay.');
+                        } else {
+                          const res = await paymentAPI.selectCash(bookingResult.id);
+                          if (res.data?.booking) {
+                            setBookingResult(res.data.booking);
+                          }
+                          setBookingStep('pay_later_success');
+                        }
                       } catch (err) {
-                        const msg = err.response?.data?.detail || 'Thanh toán thất bại. Vui lòng thử lại.';
+                        const msg = err.response?.data?.detail || err.message || 'Khởi tạo thanh toán thất bại. Vui lòng thử lại.';
                         setPayError(msg);
                         setBookingStep('payment');
                       }
                     }}
                   >
-                    ✅ Xác nhận đã thanh toán
+                    {payMethod === 'vnpay'
+                      ? `💳 Thanh toán qua VNPay (${fmt(bookingResult?.total_price || totalPrice)})`
+                      : '💵 Xác nhận giữ chỗ (Trả tại văn phòng)'}
                   </button>
                 </div>
               </div>
@@ -1593,10 +1623,14 @@ function TourDetailPage() {
               <div className="bm-success">
                 <div className="bm-success-icon" style={{ fontSize: 52, marginBottom: 8 }}>⏳</div>
                 <h3 style={{ color: '#0f172a', fontSize: 20, fontWeight: 700, margin: '0 0 6px' }}>
-                  Đặt tour & Giữ chỗ thành công!
+                  {bookingResult?.payment_method === 'cash'
+                    ? 'Đã đăng ký thanh toán tại văn phòng!'
+                    : 'Đặt tour & Giữ chỗ thành công!'}
                 </h3>
                 <p style={{ color: '#64748b', fontSize: 13.5, margin: '0 0 16px' }}>
-                  Đơn đặt của bạn đã được tiếp nhận và giữ chỗ trong vòng <strong>24 giờ</strong>.
+                  {bookingResult?.payment_method === 'cash'
+                    ? <>Đơn của bạn được giữ chỗ trong <strong>24 giờ</strong>. Nhân viên sẽ xác nhận vé ngay sau khi thu tiền mặt tại văn phòng.</>
+                    : <>Đơn đặt của bạn đang giữ chỗ tạm thời trong <strong>15 phút</strong>. Bạn có thể bấm thanh toán qua VNPay ngay hoặc vào mục Lịch sử đặt tour để thanh toán trước khi hết hạn.</>}
                 </p>
 
                 {/* Tóm tắt mã đơn & thông tin */}
@@ -1640,9 +1674,9 @@ function TourDetailPage() {
                   </div>
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 7 }}>
-                    <span style={{ color: '#64748b' }}>Trạng thái:</span>
+                    <span style={{ color: '#64748b' }}>Trạng thái thanh toán:</span>
                     <span style={{ background: '#fef3c7', color: '#b45309', padding: '2px 8px', borderRadius: 6, fontWeight: 600, fontSize: 12 }}>
-                      ⏳ Chờ thanh toán
+                      {bookingResult?.payment_method === 'cash' ? '💵 Chờ thu tiền mặt' : '⏳ Chưa thanh toán'}
                     </span>
                   </div>
 
@@ -1670,14 +1704,14 @@ function TourDetailPage() {
                   marginBottom: 18
                 }}>
                   <div style={{ marginBottom: 6 }}>
-                    📧 Vé điện tử & thông tin chuyển khoản VietQR đã được gửi tới <strong>{contactEmail}</strong>.
+                    📧 Thông tin đơn đặt tour đã được gửi tới <strong>{contactEmail}</strong>.
                   </div>
                   <div>
-                    📞 Chuyên viên tư vấn sẽ liên hệ SĐT <strong>{contactPhone}</strong> trong vòng 2 giờ để hỗ trợ và chốt lịch khởi hành.
+                    📞 Chuyên viên tư vấn sẽ hỗ trợ qua SĐT <strong>{contactPhone}</strong> hoặc Hotline <strong>1900 6868</strong>.
                   </div>
                   {!user && (
                     <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed #93c5fd', color: '#047857' }}>
-                      🔑 <strong>Tài khoản tra cứu tự động:</strong> Bạn có thể đăng nhập bằng email <strong>{contactEmail}</strong> (Mật khẩu: <strong>123456</strong>) để quản lý đơn hoặc xem lịch trình tour bất kỳ lúc nào!
+                      🔑 <strong>Tài khoản tra cứu tự động:</strong> Bạn có thể đăng nhập bằng email <strong>{contactEmail}</strong> (Mật khẩu: <strong>123456</strong>) để quản lý đơn hoặc thanh toán VNPay bất kỳ lúc nào!
                     </div>
                   )}
                 </div>
@@ -1719,9 +1753,9 @@ function TourDetailPage() {
                       padding: '6px 0',
                       textDecoration: 'underline'
                     }}
-                    onClick={() => setBookingStep('payment')}
+                    onClick={() => { setPayMethod('vnpay'); setPayError(''); setBookingStep('payment'); }}
                   >
-                    💳 Đổi ý? Quay lại quét mã QR để thanh toán ngay
+                    💳 Đổi ý? Quay lại thanh toán trực tuyến qua VNPay ngay
                   </button>
                 </div>
               </div>

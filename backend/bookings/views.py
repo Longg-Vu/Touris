@@ -30,8 +30,16 @@ from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 
 from accounts.permissions import IsStaffOrSuperUser
-from .models import Booking, ConsultationRequest
-from .services import auto_complete_past_bookings, get_upcoming_departures_summary
+from .models import Booking, ConsultationRequest, PaymentTransaction
+from .services import auto_complete_past_bookings, expire_unpaid_bookings, get_upcoming_departures_summary
+from .vnpay import (
+    build_vnpay_payment_url,
+    generate_txn_ref,
+    get_client_ip,
+    get_vnpay_message,
+    is_vnpay_configured,
+    verify_vnpay_signature,
+)
 from .serializers import (
     BookingCreateSerializer,
     BookingListSerializer,
@@ -44,8 +52,8 @@ from .serializers import (
 
 
 
-def send_booking_status_email(booking, action_type, refund_note=''):
-    """Gửi email thông báo cho khách hàng khi đơn đặt tour đổi trạng thái (Xác nhận / Hoàn thành / Đã huỷ)."""
+def send_booking_status_email(booking, action_type, refund_note='', payment_note=''):
+    """Gửi email thông báo cho khách hàng khi đơn đặt tour đổi trạng thái (Xác nhận / Hoàn thành / Huỷ / Hoàn tiền)."""
     if not booking.contact_email:
         return
     try:
@@ -61,11 +69,20 @@ def send_booking_status_email(booking, action_type, refund_note=''):
             badge_color = "#10b981"
             status_title = "✅ ĐƠN ĐẶT TOUR ĐÃ ĐƯỢC XÁC NHẬN"
             intro = f"Đơn đặt tour <strong>{booking.tour.name}</strong> (khởi hành ngày <strong>{travel_str}</strong>) của bạn đã được xác nhận thanh toán thành công."
+            if payment_note:
+                intro += f"<br/><br/>💳 <strong>Thông tin giao dịch:</strong> {payment_note}"
         elif action_type == 'completed':
             subject = f"[Tourism] Cảm ơn bạn đã hoàn thành chuyến đi {booking.tour.name}"
             badge_color = "#4f46e5"
             status_title = "🎉 CHUYẾN ĐI ĐÃ HOÀN THÀNH"
             intro = f"Cảm ơn bạn đã đồng hành cùng Tourism trong chuyến đi <strong>{booking.tour.name}</strong>. Bạn đã có thể truy cập trang tour để viết đánh giá 5 sao chia sẻ trải nghiệm nhé!"
+        elif action_type == 'refunded':
+            subject = f"[Tourism] Đã HOÀN TIỀN cho đơn đặt tour {code_str}"
+            badge_color = "#0284c7"
+            status_title = "💸 ĐÃ HOÀN TIỀN THÀNH CÔNG"
+            intro = f"Khoản hoàn tiền <strong>{price_fmt}</strong> cho đơn đặt tour <strong>{booking.tour.name}</strong> (mã <strong>{code_str}</strong>) đã được Quản trị viên xử lý hoàn tất."
+            if refund_note:
+                intro += f"<br/><br/>📝 {refund_note}"
         else:
             subject = f"[Tourism] Thông báo HUỶ đơn đặt tour {code_str}"
             badge_color = "#ef4444"
@@ -106,6 +123,109 @@ def send_booking_status_email(booking, action_type, refund_note=''):
         pass
 
 
+def notify_staff_booking_cancelled(booking, was_paid):
+    """
+    Khi khách hàng tự huỷ đơn:
+    1. Tạo thông báo trên Chuông Header (`SaleAlert`) cho Admin và HDV phụ trách tour đó.
+    2. Gửi email báo động tới HDV phụ trách tour (nếu HDV có email).
+    """
+    from tours.models import SaleAlert
+    from .services import get_availability
+
+    code_str = booking.booking_code or f"#{booking.id}"
+    travel_str = booking.travel_date.strftime('%d/%m/%Y') if hasattr(booking.travel_date, 'strftime') else str(booking.travel_date)
+    guests_cancelled = booking.num_adults + booking.num_children
+    price_fmt = f"{int(booking.total_price):,} ₫".replace(',', '.')
+
+    avail = get_availability(booking.tour, booking.travel_date)
+    target = avail['capacity']
+    current_booked = avail['booked']
+    shortage = avail['remaining']
+
+    # Xác định mô tả thanh toán rõ ràng (VNPay / Tiền mặt đã thu / Chưa thanh toán)
+    if was_paid:
+        paid_txn = booking.transactions.filter(
+            status__in=[PaymentTransaction.STATUS_PAID, PaymentTransaction.STATUS_REFUNDED]
+        ).first()
+        if booking.payment_method == Booking.METHOD_VNPAY:
+            bank_part = f" ({paid_txn.bank_code})" if (paid_txn and paid_txn.bank_code) else ""
+            txn_part = f" · Mã GD: {paid_txn.provider_txn_no}" if (paid_txn and paid_txn.provider_txn_no) else ""
+            pay_label = f"VNPay{bank_part}{txn_part}"
+        elif booking.payment_method == Booking.METHOD_CASH:
+            pay_label = "Tiền mặt tại văn phòng"
+        else:
+            pay_label = booking.get_payment_method_display() if booking.payment_method else "Đã thanh toán"
+
+        alert_type = SaleAlert.TYPE_REFUND_REQUIRED
+        title = f"💸 Cần hoàn tiền: Khách huỷ đơn {code_str} ({price_fmt})"
+        message = (
+            f"Khách {booking.contact_name} ({booking.contact_phone}) vừa huỷ đơn {code_str} "
+            f"({guests_cancelled} khách, đợt khởi hành {travel_str}).\n"
+            f"Đơn ĐÃ THANH TOÁN qua {pay_label} — cần Admin kiểm tra và hoàn tiền 100% ({price_fmt}).\n"
+            f"Tiến độ đợt {travel_str} hiện còn {current_booked}/{target} khách (trống {shortage} chỗ)."
+        )
+    else:
+        alert_type = SaleAlert.TYPE_BOOKING_CANCELLED
+        method_note = (
+            "đăng ký trả tiền mặt tại văn phòng nhưng CHƯA đóng tiền"
+            if booking.payment_method == Booking.METHOD_CASH
+            else "CHƯA thanh toán"
+        )
+        title = f"❌ Khách huỷ đơn {code_str} (Chưa thanh toán)"
+        message = (
+            f"Khách {booking.contact_name} ({booking.contact_phone}) vừa huỷ đơn {code_str} "
+            f"({guests_cancelled} khách, đợt khởi hành {travel_str}).\n"
+            f"Đơn ở trạng thái {method_note} — không cần hoàn tiền, hệ thống đã tự nhả lại {guests_cancelled} chỗ trống.\n"
+            f"Tiến độ đợt {travel_str} hiện còn {current_booked}/{target} khách (trống {shortage} chỗ)."
+        )
+
+    try:
+        SaleAlert.objects.create(
+            tour=booking.tour,
+            sender=booking.user,
+            alert_type=alert_type,
+            booking_id=booking.id,
+            booking_code=code_str,
+            title=title,
+            message=message,
+            target_participants=target,
+            current_booked=current_booked,
+            shortage_count=shortage,
+        )
+    except Exception:
+        pass
+
+    # Gửi email thông báo cho HDV phụ trách tour (nếu có email)
+    guide = booking.assigned_guide or (booking.tour.guide if booking.tour else None)
+    if guide and getattr(guide, 'email', None):
+        try:
+            from django.conf import settings
+            from django.core.mail import EmailMultiAlternatives
+
+            guide_name = f"{guide.first_name} {guide.last_name}".strip() or guide.username
+            subject = f"[Tourism HDV] {title}"
+            badge_bg = "#7c3aed" if was_paid else "#d97706"
+            badge_text = "💸 CẦN XỬ LÝ HOÀN TIỀN" if was_paid else "❌ KHÁCH HUỶ ĐƠN (CHƯA TT)"
+            html_content = f"""
+            <div style="font-family: Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
+              <div style="display: inline-block; background: {badge_bg}; color: #fff; padding: 5px 12px; border-radius: 6px; font-size: 12px; font-weight: 700; margin-bottom: 12px;">
+                {badge_text}
+              </div>
+              <p style="color: #1e293b; font-size: 15px;">Chào HDV <strong>{guide_name}</strong>,</p>
+              <p style="color: #475569; font-size: 14px; line-height: 1.6; white-space: pre-line;">{message}</p>
+              <p style="color: #64748b; font-size: 12.5px; margin-top: 16px;">
+                Vui lòng kiểm tra mục <strong>Quản lý đơn đặt tour</strong> hoặc <strong>Tiến độ đoàn</strong> trên trang quản trị.
+              </p>
+            </div>
+            """
+            from_addr = f"Tourism System <{settings.EMAIL_HOST_USER}>" if getattr(settings, 'EMAIL_HOST_USER', None) else getattr(settings, 'DEFAULT_FROM_EMAIL', 'no-reply@tourism.vn')
+            msg = EmailMultiAlternatives(subject, message, from_addr, [guide.email])
+            msg.attach_alternative(html_content, "text/html")
+            msg.send(fail_silently=True)
+        except Exception:
+            pass
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Customer ViewSet – mỗi user chỉ thấy booking của chính mình
 # ─────────────────────────────────────────────────────────────────────────────
@@ -128,11 +248,12 @@ class BookingViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         """Mỗi user chỉ thấy và thao tác trên booking của chính họ."""
+        expire_unpaid_bookings()
         if self.request.user and self.request.user.is_authenticated:
             auto_complete_past_bookings()  # Tự hoàn thành đơn đã qua ngày đi (quét tối đa 5 phút/lần)
-            return Booking.objects.filter(user=self.request.user).select_related('tour')
+            return Booking.objects.filter(user=self.request.user).select_related('tour').prefetch_related('transactions')
         if self.action == 'pay':
-            return Booking.objects.filter(status=Booking.STATUS_PENDING).select_related('tour')
+            return Booking.objects.filter(status=Booking.STATUS_PENDING).select_related('tour').prefetch_related('transactions')
         return Booking.objects.none()
 
     def get_serializer_class(self):
@@ -235,21 +356,32 @@ class BookingViewSet(viewsets.ModelViewSet):
                     status=400
                 )
 
-        was_confirmed = (booking.status == Booking.STATUS_CONFIRMED)
+        was_paid = (booking.payment_status == Booking.PAYMENT_PAID)
         refund_note = ''
-        update_fields = ['status', 'updated_at']
+        update_fields = ['status', 'expires_at', 'updated_at']
 
-        if was_confirmed:
+        if was_paid:
             price_fmt = f"{int(booking.total_price):,} ₫".replace(',', '.')
-            refund_note = f"Hoàn tiền 100% ({price_fmt}) do huỷ đơn trước hạn 24h."
-            tag_refund = f"[Đã huỷ trước hạn 24h - Hoàn tiền 100%: {price_fmt}]"
-            booking.special_request = f"{booking.special_request} {tag_refund}".strip() if booking.special_request else tag_refund
-            update_fields.append('special_request')
+            refund_note = f"Hoàn tiền 100% ({price_fmt}) do huỷ đơn trước hạn 24h. Quản trị viên sẽ liên hệ hoàn tiền trong 1–3 ngày làm việc."
+            booking.payment_status = Booking.PAYMENT_REFUND_PENDING
+            update_fields.append('payment_status')
+        elif booking.payment_status == Booking.PAYMENT_PENDING:
+            # Nếu khách chọn trả tiền mặt (hoặc đang khởi tạo VNPay) nhưng CHƯA đóng tiền -> trả về unpaid, đóng giao dịch initiated
+            booking.payment_status = Booking.PAYMENT_UNPAID
+            update_fields.append('payment_status')
 
         booking.status = Booking.STATUS_CANCELLED
+        booking.expires_at = None
         booking.save(update_fields=update_fields)
 
+        # Đóng mọi giao dịch đang chờ (chưa thu tiền) sang trạng thái Khách huỷ
+        booking.transactions.filter(status=PaymentTransaction.STATUS_INITIATED).update(
+            status=PaymentTransaction.STATUS_CANCELLED,
+            updated_at=timezone.now(),
+        )
+
         send_booking_status_email(booking, 'cancelled', refund_note=refund_note)
+        notify_staff_booking_cancelled(booking, was_paid)
 
         out = BookingListSerializer(booking, context={'request': request})
         return Response(out.data)
@@ -258,31 +390,53 @@ class BookingViewSet(viewsets.ModelViewSet):
     def pay(self, request, pk=None):
         """
         POST /api/bookings/bookings/{id}/pay/
-        Giả lập thanh toán: khách bấm 'Đã thanh toán' → chuyển PENDING → CONFIRMED.
+        Chỉ dùng cho hình thức Thanh toán tiền mặt tại văn phòng (`method='cash'`):
+        - KHÔNG tự chuyển sang CONFIRMED (chỉ Admin/Thu ngân xác nhận sau khi thu tiền thật).
+        - Gia hạn giữ chỗ 24 giờ và ghi nhận giao dịch chờ thu tiền mặt.
+        Thanh toán trực tuyến phải đi qua cổng VNPay (/api/bookings/payments/vnpay/create/).
         """
+        from django.conf import settings
+
         booking = self.get_object()
 
         if booking.status != Booking.STATUS_PENDING:
             return Response(
-                {'detail': 'Chỉ có thể thanh toán đơn ở trạng thái Chờ xác nhận.'},
+                {'detail': 'Chỉ có thể chọn phương thức thanh toán cho đơn đang chờ xử lý.'},
                 status=400,
             )
 
-        method = str(request.data.get('method', 'bank_transfer')).strip()[:40]
-        if not booking.special_request:
-            booking.special_request = f'[Thanh toán: {method}]'
-        else:
-            booking.special_request = f'{booking.special_request} [Thanh toán: {method}]'
+        if booking.payment_status == Booking.PAYMENT_PAID:
+            return Response({'detail': 'Đơn đặt tour này đã được thanh toán.'}, status=400)
 
-        booking.status = Booking.STATUS_CONFIRMED
-        booking.save(update_fields=['status', 'special_request', 'updated_at'])
+        method = str(request.data.get('method', 'cash')).strip().lower()
+        if method != Booking.METHOD_CASH:
+            return Response(
+                {'detail': 'Thanh toán trực tuyến cần thực hiện qua cổng VNPay để xác thực giao dịch tự động.'},
+                status=400,
+            )
 
-        send_booking_status_email(booking, 'confirmed')
+        cash_hours = getattr(settings, 'CASH_HOLD_HOURS', 24)
+        now = timezone.now()
+        booking.payment_method = Booking.METHOD_CASH
+        booking.payment_status = Booking.PAYMENT_PENDING
+        booking.expires_at = now + timedelta(hours=cash_hours)
+        booking.save(update_fields=['payment_method', 'payment_status', 'expires_at', 'updated_at'])
+
+        # Ghi nhận bản ghi giao dịch chờ thu tiền mặt (nếu chưa có bản ghi initiated)
+        if not booking.transactions.filter(provider=PaymentTransaction.PROVIDER_CASH, status=PaymentTransaction.STATUS_INITIATED).exists():
+            PaymentTransaction.objects.create(
+                booking=booking,
+                provider=PaymentTransaction.PROVIDER_CASH,
+                txn_ref=generate_txn_ref(booking),
+                amount=booking.total_price,
+                status=PaymentTransaction.STATUS_INITIATED,
+                order_info=f"Dang ky thanh toan tien mat tai van phong cho don {booking.booking_code or booking.id}",
+            )
 
         out = BookingListSerializer(booking, context={'request': request})
         return Response({
             'booking': out.data,
-            'message': 'Thanh toán thành công! Đơn của bạn đã được xác nhận.',
+            'message': f'Đã đăng ký thanh toán tiền mặt tại văn phòng! Đơn của bạn được giữ chỗ trong {cash_hours} giờ.',
         })
 
 
@@ -317,10 +471,11 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
         - HDV: chỉ thấy đơn được gán mình (assigned_guide=me)
                HOẶC đơn chưa có assigned_guide nhưng tour do mình dẫn.
         """
+        expire_unpaid_bookings()
         auto_complete_past_bookings()  # Tự hoàn thành đơn đã qua ngày đi (quét tối đa 5 phút/lần)
         qs = Booking.objects.select_related(
             'user', 'tour', 'tour__guide', 'assigned_guide'
-        ).order_by('-created_at')
+        ).prefetch_related('transactions').order_by('-created_at')
 
         user = self.request.user
         if not user.is_superuser:
@@ -339,6 +494,11 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
         status_filter = self.request.query_params.get('status', '')
         if status_filter:
             qs = qs.filter(status=status_filter)
+
+        # Lọc theo trạng thái thanh toán (vd: refund_pending, paid, unpaid)
+        payment_status_filter = self.request.query_params.get('payment_status', '')
+        if payment_status_filter:
+            qs = qs.filter(payment_status=payment_status_filter)
 
         # Tìm kiếm theo tên khách, SĐT, tên tour, mã đơn
         search = self.request.query_params.get('search', '')
@@ -389,11 +549,12 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
         counts = qs.values('status').annotate(count=Count('id'))
         res = {item['status']: item['count'] for item in counts}
         res['all'] = qs.count()
+        res['refund_pending'] = qs.filter(payment_status=Booking.PAYMENT_REFUND_PENDING).count()
         return Response(res)
 
     @action(detail=True, methods=['post'], url_path='confirm')
     def confirm(self, request, pk=None):
-        """POST /api/bookings/admin/bookings/{id}/confirm/ – Xác nhận đơn (Chỉ từ trạng thái pending -> confirmed)."""
+        """POST /api/bookings/admin/bookings/{id}/confirm/ – Admin xác nhận thu tiền & duyệt đơn (pending -> confirmed)."""
         booking = self.get_object()
 
         if booking.status != Booking.STATUS_PENDING:
@@ -402,9 +563,42 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
                 status=400
             )
 
+        now = timezone.now()
         booking.status = Booking.STATUS_CONFIRMED
-        booking.save(update_fields=['status', 'updated_at'])
-        send_booking_status_email(booking, 'confirmed')
+        booking.payment_status = Booking.PAYMENT_PAID
+        if not booking.payment_method:
+            booking.payment_method = Booking.METHOD_CASH
+        booking.paid_at = booking.paid_at or now
+        booking.expires_at = None
+        booking.save(update_fields=['status', 'payment_status', 'payment_method', 'paid_at', 'expires_at', 'updated_at'])
+
+        # Cập nhật hoặc ghi nhận giao dịch tiền mặt đã thu
+        cash_txn = booking.transactions.filter(
+            provider=PaymentTransaction.PROVIDER_CASH,
+            status=PaymentTransaction.STATUS_INITIATED,
+        ).first()
+        if cash_txn:
+            cash_txn.status = PaymentTransaction.STATUS_PAID
+            cash_txn.paid_at = now
+            cash_txn.response_code = '00'
+            cash_txn.save(update_fields=['status', 'paid_at', 'response_code', 'updated_at'])
+        elif not booking.transactions.filter(status=PaymentTransaction.STATUS_PAID).exists():
+            PaymentTransaction.objects.create(
+                booking=booking,
+                provider=PaymentTransaction.PROVIDER_CASH,
+                txn_ref=generate_txn_ref(booking),
+                amount=booking.total_price,
+                status=PaymentTransaction.STATUS_PAID,
+                response_code='00',
+                paid_at=now,
+                order_info=f"Admin xac nhan thu tien mat don {booking.booking_code or booking.id}",
+            )
+
+        send_booking_status_email(
+            booking,
+            'confirmed',
+            payment_note=f"Thanh toán bằng {booking.get_payment_method_display()} (đã xác nhận bởi Quản trị viên).",
+        )
         return Response(AdminBookingSerializer(booking).data)
 
     @action(detail=True, methods=['post'], url_path='complete')
@@ -431,19 +625,46 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
         if booking.status in [Booking.STATUS_CANCELLED, Booking.STATUS_COMPLETED]:
             return Response({'detail': 'Không thể huỷ đơn đã hoàn thành hoặc đã huỷ.'}, status=400)
 
-        was_confirmed = (booking.status == Booking.STATUS_CONFIRMED)
+        was_paid = (booking.payment_status == Booking.PAYMENT_PAID or booking.status == Booking.STATUS_CONFIRMED)
         refund_note = ''
-        update_fields = ['status', 'updated_at']
-        if was_confirmed:
+        update_fields = ['status', 'expires_at', 'updated_at']
+        if was_paid:
             price_fmt = f"{int(booking.total_price):,} ₫".replace(',', '.')
             refund_note = f"Hoàn tiền 100% ({price_fmt}) theo xác nhận từ Quản trị viên."
-            tag_refund = f"[Admin huỷ đơn - Hoàn tiền 100%: {price_fmt}]"
-            booking.special_request = f"{booking.special_request} {tag_refund}".strip() if booking.special_request else tag_refund
-            update_fields.append('special_request')
+            booking.payment_status = Booking.PAYMENT_REFUND_PENDING
+            update_fields.append('payment_status')
 
         booking.status = Booking.STATUS_CANCELLED
+        booking.expires_at = None
         booking.save(update_fields=update_fields)
         send_booking_status_email(booking, 'cancelled', refund_note=refund_note)
+        return Response(AdminBookingSerializer(booking).data)
+
+    @action(detail=True, methods=['post'], url_path='mark-refunded')
+    def mark_refunded(self, request, pk=None):
+        """POST /api/bookings/admin/bookings/{id}/mark-refunded/ – Admin xác nhận đã hoàn tiền cho khách."""
+        if not request.user.is_superuser:
+            return Response({'detail': 'Chỉ Quản trị viên mới có quyền xác nhận hoàn tiền.'}, status=403)
+
+        booking = self.get_object()
+        if booking.payment_status != Booking.PAYMENT_REFUND_PENDING:
+            return Response({'detail': 'Đơn này không ở trạng thái Chờ hoàn tiền.'}, status=400)
+
+        now = timezone.now()
+        booking.payment_status = Booking.PAYMENT_REFUNDED
+        booking.save(update_fields=['payment_status', 'updated_at'])
+
+        booking.transactions.filter(status=PaymentTransaction.STATUS_PAID).update(
+            status=PaymentTransaction.STATUS_REFUNDED,
+            updated_at=now,
+        )
+
+        price_fmt = f"{int(booking.total_price):,} ₫".replace(',', '.')
+        send_booking_status_email(
+            booking,
+            'refunded',
+            refund_note=f"Số tiền {price_fmt} đã được hoàn trả về tài khoản/phương thức thanh toán của quý khách.",
+        )
         return Response(AdminBookingSerializer(booking).data)
 
     @action(detail=True, methods=['post'], url_path='reassign')
@@ -643,6 +864,17 @@ def dashboard_stats(request):
             'last_sale_alert_display': last_alert_str,
         })
 
+    # ── Danh sách đơn đã thanh toán vừa bị huỷ, ĐANG CHỜ HOÀN TIỀN ──
+    refund_pending_qs = (
+        base_bookings
+        .filter(payment_status=Booking.PAYMENT_REFUND_PENDING)
+        .select_related('user', 'tour')
+        .prefetch_related('transactions')
+        .order_by('-updated_at')
+    )
+    refund_pending_count = refund_pending_qs.count()
+    refund_pending_bookings = AdminBookingSerializer(refund_pending_qs[:6], many=True).data
+
     return Response({
         'is_scoped': not is_admin,
         'overview': {
@@ -663,6 +895,8 @@ def dashboard_stats(request):
         'top_tours':        top_tours,
         'recent_bookings':  recent_bookings,
         'priority_sale_tours': priority_sale_tours,
+        'refund_pending_count': refund_pending_count,
+        'refund_pending_bookings': refund_pending_bookings,
     })
 
 
@@ -762,5 +996,336 @@ class AdminConsultationViewSet(viewsets.ModelViewSet):
             item.status = ConsultationRequest.STATUS_CONTACTED
         item.save(update_fields=['assigned_to', 'status', 'updated_at'])
         return Response(AdminConsultationSerializer(item).data)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# VNPAY PAYMENT ENDPOINTS (Create Payment URL, Return Verify, IPN Webhook)
+# ─────────────────────────────────────────────────────────────────────────────
+def _process_vnpay_callback(params):
+    """
+    Xử lý chung cho cả ReturnURL (trình duyệt khách quay về) và IPN (VNPay gọi ngầm server-to-server):
+    1. Kiểm tra chữ ký HMAC-SHA512 (chống giả mạo / sửa đường link).
+    2. Tìm PaymentTransaction theo vnp_TxnRef và khoá dòng trong transaction.atomic().
+    3. Đối chiếu số tiền (vnp_Amount == txn.amount * 100).
+    4. Chống xử lý trùng (Idempotency) nếu giao dịch đã xác nhận trước đó.
+    5. Cập nhật trạng thái giao dịch + đơn hàng + gửi email vé điện tử khi thành công.
+    """
+    from django.db import transaction
+
+    if not verify_vnpay_signature(params):
+        return {
+            'rsp_code': '97',
+            'rsp_message': 'Invalid Checksum',
+            'valid_signature': False,
+            'success': False,
+            'response_code': str(params.get('vnp_ResponseCode', '')),
+            'message': 'Chữ ký giao dịch VNPay không hợp lệ! Dữ liệu trả về có thể đã bị chỉnh sửa.',
+            'transaction': None,
+            'booking': None,
+        }
+
+    txn_ref = str(params.get('vnp_TxnRef', '') or '').strip()
+    if not txn_ref:
+        return {
+            'rsp_code': '01',
+            'rsp_message': 'Order not found',
+            'valid_signature': True,
+            'success': False,
+            'response_code': str(params.get('vnp_ResponseCode', '')),
+            'message': 'Thiếu mã giao dịch (vnp_TxnRef).',
+            'transaction': None,
+            'booking': None,
+        }
+
+    try:
+        vnp_amount = int(params.get('vnp_Amount', 0))
+    except (TypeError, ValueError):
+        vnp_amount = -1
+
+    response_code = str(params.get('vnp_ResponseCode', '') or '').strip()
+    txn_status_code = str(params.get('vnp_TransactionStatus', '') or '').strip()
+    provider_txn_no = str(params.get('vnp_TransactionNo', '') or '').strip()
+    bank_code = str(params.get('vnp_BankCode', '') or '').strip()
+    card_type = str(params.get('vnp_CardType', '') or '').strip()
+
+    email_to_send = None
+    payment_note_for_email = ''
+
+    with transaction.atomic():
+        try:
+            txn = (
+                PaymentTransaction.objects
+                .select_for_update()
+                .select_related('booking', 'booking__tour')
+                .get(txn_ref=txn_ref)
+            )
+        except PaymentTransaction.DoesNotExist:
+            return {
+                'rsp_code': '01',
+                'rsp_message': 'Order not found',
+                'valid_signature': True,
+                'success': False,
+                'response_code': response_code,
+                'message': f'Không tìm thấy giao dịch với mã {txn_ref}.',
+                'transaction': None,
+                'booking': None,
+            }
+
+        booking = Booking.objects.select_for_update().select_related('tour').get(pk=txn.booking_id)
+
+        # Kiểm tra khớp số tiền (VNPay gửi số tiền nhân 100)
+        expected_vnp_amount = int(txn.amount) * 100
+        if vnp_amount != expected_vnp_amount:
+            return {
+                'rsp_code': '04',
+                'rsp_message': 'Invalid amount',
+                'valid_signature': True,
+                'success': False,
+                'response_code': response_code,
+                'message': 'Số tiền thanh toán từ VNPay không khớp với tổng tiền của đơn đặt tour.',
+                'transaction': txn,
+                'booking': booking,
+            }
+
+        # Idempotency: nếu giao dịch này (hoặc đơn này) đã được xác nhận thanh toán trước đó
+        if txn.status == PaymentTransaction.STATUS_PAID:
+            return {
+                'rsp_code': '02',
+                'rsp_message': 'Order already confirmed',
+                'valid_signature': True,
+                'success': True,
+                'already_processed': True,
+                'response_code': '00',
+                'message': 'Giao dịch đã được xác nhận thanh toán thành công.',
+                'transaction': txn,
+                'booking': booking,
+            }
+
+        is_success = (response_code == '00' and txn_status_code in ('00', ''))
+        now = timezone.now()
+        raw_dict = {k: str(v) for k, v in params.items()}
+
+        if is_success:
+            txn.status = PaymentTransaction.STATUS_PAID
+            txn.provider_txn_no = provider_txn_no
+            txn.bank_code = bank_code
+            txn.card_type = card_type
+            txn.response_code = response_code
+            txn.paid_at = now
+            txn.raw_response = raw_dict
+            txn.save(update_fields=[
+                'status', 'provider_txn_no', 'bank_code', 'card_type',
+                'response_code', 'paid_at', 'raw_response', 'updated_at',
+            ])
+
+            booking.payment_status = Booking.PAYMENT_PAID
+            booking.payment_method = Booking.METHOD_VNPAY
+            booking.paid_at = now
+            booking.expires_at = None
+            if booking.status != Booking.STATUS_COMPLETED:
+                booking.status = Booking.STATUS_CONFIRMED
+            booking.save(update_fields=[
+                'status', 'payment_status', 'payment_method', 'paid_at', 'expires_at', 'updated_at',
+            ])
+
+            bank_label = f" qua ngân hàng {bank_code}" if bank_code else ""
+            txn_label = f" (Mã GD VNPay: {provider_txn_no})" if provider_txn_no else ""
+            payment_note_for_email = f"Thanh toán trực tuyến VNPay{bank_label}{txn_label}."
+            email_to_send = booking
+            result = {
+                'rsp_code': '00',
+                'rsp_message': 'Confirm Success',
+                'valid_signature': True,
+                'success': True,
+                'already_processed': False,
+                'response_code': response_code,
+                'message': 'Thanh toán VNPay thành công! Đơn đặt tour của bạn đã được xác nhận.',
+                'transaction': txn,
+                'booking': booking,
+            }
+        else:
+            txn.status = (
+                PaymentTransaction.STATUS_CANCELLED
+                if response_code == '24'
+                else PaymentTransaction.STATUS_FAILED
+            )
+            txn.provider_txn_no = provider_txn_no
+            txn.bank_code = bank_code
+            txn.card_type = card_type
+            txn.response_code = response_code
+            txn.raw_response = raw_dict
+            txn.save(update_fields=[
+                'status', 'provider_txn_no', 'bank_code', 'card_type',
+                'response_code', 'raw_response', 'updated_at',
+            ])
+
+            if booking.payment_status == Booking.PAYMENT_PENDING:
+                booking.payment_status = Booking.PAYMENT_UNPAID
+                booking.save(update_fields=['payment_status', 'updated_at'])
+
+            result = {
+                'rsp_code': '00',
+                'rsp_message': 'Confirm Success',
+                'valid_signature': True,
+                'success': False,
+                'already_processed': False,
+                'response_code': response_code,
+                'message': get_vnpay_message(response_code),
+                'transaction': txn,
+                'booking': booking,
+            }
+
+    if email_to_send:
+        send_booking_status_email(email_to_send, 'confirmed', payment_note=payment_note_for_email)
+
+    return result
+
+
+@api_view(['POST'])
+@permission_classes([permissions.AllowAny])
+def vnpay_create_payment(request):
+    """
+    POST /api/bookings/payments/vnpay/create/
+    Body: { "booking_id": <int>, "booking_code": <str optional>, "bank_code": <str optional> }
+    Tạo phiên thanh toán VNPay cho đơn đang chờ thanh toán và trả về URL chuyển hướng VNPay.
+    """
+    from django.conf import settings
+
+    if not is_vnpay_configured():
+        return Response(
+            {
+                'detail': (
+                    'Hệ thống chưa cấu hình VNPAY_TMN_CODE và VNPAY_HASH_SECRET trong file backend/.env. '
+                    'Vui lòng đăng ký tài khoản thử nghiệm miễn phí tại https://sandbox.vnpayment.vn/devreg/ '
+                    'và điền 2 mã vào backend/.env rồi khởi động lại server.'
+                )
+            },
+            status=400,
+        )
+
+    expire_unpaid_bookings()
+
+    booking_id = request.data.get('booking_id')
+    if not booking_id:
+        return Response({'detail': 'Thiếu booking_id.'}, status=400)
+
+    try:
+        booking = Booking.objects.select_related('tour').get(pk=booking_id)
+    except Booking.DoesNotExist:
+        return Response({'detail': 'Không tìm thấy đơn đặt tour.'}, status=404)
+
+    # Kiểm tra quyền truy cập đơn
+    if request.user and request.user.is_authenticated:
+        if not request.user.is_staff and booking.user_id and booking.user_id != request.user.id:
+            return Response({'detail': 'Bạn không có quyền thanh toán đơn đặt tour này.'}, status=403)
+    else:
+        provided_code = str(request.data.get('booking_code', '') or '').strip()
+        if provided_code and booking.booking_code and provided_code.upper() != booking.booking_code.upper():
+            return Response({'detail': 'Mã tra cứu đơn không khớp.'}, status=403)
+
+    if booking.status == Booking.STATUS_CANCELLED:
+        return Response({'detail': 'Đơn đặt tour này đã bị huỷ (hoặc hết hạn giữ chỗ). Vui lòng đặt lại đơn mới.'}, status=400)
+
+    if booking.status == Booking.STATUS_COMPLETED:
+        return Response({'detail': 'Chuyến đi này đã hoàn thành.'}, status=400)
+
+    if booking.payment_status == Booking.PAYMENT_PAID or booking.status == Booking.STATUS_CONFIRMED:
+        return Response({'detail': 'Đơn đặt tour này đã được thanh toán trước đó.'}, status=400)
+
+    if booking.travel_date and booking.travel_date < timezone.localdate():
+        return Response({'detail': 'Ngày khởi hành của đơn đặt tour này đã qua.'}, status=400)
+
+    hold_minutes = getattr(settings, 'VNPAY_HOLD_MINUTES', 15)
+    now_local = timezone.localtime()
+    expire_local = now_local + timedelta(minutes=hold_minutes)
+    txn_ref = generate_txn_ref(booking)
+    code_label = booking.booking_code or f"BK{booking.id}"
+    order_info = f"Thanh toan don dat tour {code_label}"
+    bank_code = str(request.data.get('bank_code', '') or '').strip()
+
+    payment_url = build_vnpay_payment_url(
+        txn_ref=txn_ref,
+        amount_vnd=int(booking.total_price),
+        order_info=order_info,
+        client_ip=get_client_ip(request),
+        create_dt=now_local,
+        expire_dt=expire_local,
+        bank_code=bank_code,
+    )
+
+    txn = PaymentTransaction.objects.create(
+        booking=booking,
+        provider=PaymentTransaction.PROVIDER_VNPAY,
+        txn_ref=txn_ref,
+        bank_code=bank_code,
+        amount=booking.total_price,
+        status=PaymentTransaction.STATUS_INITIATED,
+        order_info=order_info,
+        payment_url=payment_url,
+    )
+
+    booking.payment_method = Booking.METHOD_VNPAY
+    booking.payment_status = Booking.PAYMENT_PENDING
+    booking.expires_at = timezone.now() + timedelta(minutes=hold_minutes)
+    booking.save(update_fields=['payment_method', 'payment_status', 'expires_at', 'updated_at'])
+
+    return Response({
+        'payment_url': payment_url,
+        'txn_ref': txn.txn_ref,
+        'amount': int(booking.total_price),
+        'expires_at': booking.expires_at.isoformat(),
+        'hold_minutes': hold_minutes,
+    })
+
+
+@api_view(['GET'])
+@permission_classes([permissions.AllowAny])
+def vnpay_return(request):
+    """
+    GET /api/bookings/payments/vnpay/return/?vnp_Amount=...&vnp_SecureHash=...
+    Frontend trang /payment/return gọi API này để xác thực chữ ký VNPay và cập nhật/đọc kết quả giao dịch.
+    """
+    result = _process_vnpay_callback(request.query_params)
+    txn = result.get('transaction')
+    booking = result.get('booking')
+
+    payload = {
+        'valid_signature': result['valid_signature'],
+        'success': result['success'],
+        'already_processed': result.get('already_processed', False),
+        'response_code': result['response_code'],
+        'message': result['message'],
+        'transaction': {
+            'txn_ref': txn.txn_ref,
+            'provider': txn.provider,
+            'provider_txn_no': txn.provider_txn_no,
+            'bank_code': txn.bank_code,
+            'card_type': txn.card_type,
+            'amount': int(txn.amount),
+            'status': txn.status,
+            'status_display': txn.get_status_display(),
+            'paid_at': txn.paid_at.isoformat() if txn.paid_at else None,
+        } if txn else None,
+        'booking': BookingListSerializer(booking, context={'request': request}).data if booking else None,
+    }
+
+    http_status = status.HTTP_200_OK if result['valid_signature'] else status.HTTP_400_BAD_REQUEST
+    return Response(payload, status=http_status)
+
+
+@api_view(['GET'])
+@permission_classes([permissions.AllowAny])
+def vnpay_ipn(request):
+    """
+    GET /api/bookings/payments/vnpay/ipn/
+    Webhook Server-to-Server chính thức cho VNPay gọi ngầm xác nhận giao dịch.
+    Trả về đúng chuẩn JSON { "RspCode", "Message" } của VNPay.
+    """
+    result = _process_vnpay_callback(request.query_params)
+    return Response({
+        'RspCode': result['rsp_code'],
+        'Message': result['rsp_message'],
+    })
+
 
 

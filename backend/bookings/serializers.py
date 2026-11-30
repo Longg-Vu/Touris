@@ -5,7 +5,7 @@ Chuyển đổi Booking object ↔ JSON để giao tiếp với frontend.
 """
 
 from rest_framework import serializers
-from .models import Booking, ConsultationRequest
+from .models import Booking, ConsultationRequest, PaymentTransaction
 from tours.models import Tour
 
 
@@ -235,6 +235,11 @@ class BookingCreateSerializer(serializers.ModelSerializer):
                     except Exception:
                         user = None
 
+            from datetime import timedelta
+            from django.conf import settings
+            from django.utils import timezone
+
+            hold_minutes = getattr(settings, 'VNPAY_HOLD_MINUTES', 15)
             booking = Booking.objects.create(
                 **validated_data,
                 user=user,
@@ -242,6 +247,8 @@ class BookingCreateSerializer(serializers.ModelSerializer):
                 price_child=price_child,
                 total_price=total_price,
                 status=Booking.STATUS_PENDING,
+                payment_status=Booking.PAYMENT_UNPAID,
+                expires_at=timezone.now() + timedelta(minutes=hold_minutes),
                 assigned_guide=locked_tour.guide,  # Mặc định gán HDV chính của tour
             )
 
@@ -351,15 +358,49 @@ Website: http://localhost:5173
         msg.send(fail_silently=False)
 
 
+def _serialize_latest_transaction(booking):
+    """Lấy giao dịch thanh toán tiêu biểu (ưu tiên giao dịch đã thanh toán/hoàn tiền, nếu chưa có thì lấy mới nhất)."""
+    if hasattr(booking, '_prefetched_objects_cache') and 'transactions' in booking._prefetched_objects_cache:
+        txns = list(booking.transactions.all())
+    else:
+        txns = list(booking.transactions.all()[:5])
+
+    if not txns:
+        return None
+
+    chosen = next(
+        (t for t in txns if t.status in (PaymentTransaction.STATUS_PAID, PaymentTransaction.STATUS_REFUNDED)),
+        txns[0],
+    )
+    return {
+        'id': chosen.id,
+        'provider': chosen.provider,
+        'provider_display': chosen.get_provider_display(),
+        'txn_ref': chosen.txn_ref,
+        'provider_txn_no': chosen.provider_txn_no,
+        'bank_code': chosen.bank_code,
+        'card_type': chosen.card_type,
+        'amount': int(chosen.amount),
+        'status': chosen.status,
+        'status_display': chosen.get_status_display(),
+        'response_code': chosen.response_code,
+        'paid_at': chosen.paid_at.isoformat() if chosen.paid_at else None,
+        'created_at': chosen.created_at.isoformat() if chosen.created_at else None,
+    }
+
+
 class BookingListSerializer(serializers.ModelSerializer):
     """
     Dùng khi HIỂN THỊ danh sách / chi tiết booking (GET) cho Khách hàng.
-    Trả về thêm thông tin tour để hiển thị trên MyBookingsPage.
+    Trả về thêm thông tin tour và thanh toán để hiển thị trên MyBookingsPage.
     """
 
-    tour_title     = serializers.CharField(source='tour.name',      read_only=True)
-    tour_thumbnail = serializers.CharField(source='tour.thumbnail', read_only=True)
-    status_display = serializers.CharField(source='get_status_display', read_only=True)
+    tour_title             = serializers.CharField(source='tour.name',                   read_only=True)
+    tour_thumbnail         = serializers.CharField(source='tour.thumbnail',              read_only=True)
+    status_display         = serializers.CharField(source='get_status_display',          read_only=True)
+    payment_status_display = serializers.CharField(source='get_payment_status_display',  read_only=True)
+    payment_method_display = serializers.SerializerMethodField()
+    latest_transaction     = serializers.SerializerMethodField()
 
     class Meta:
         model  = Booking
@@ -381,21 +422,37 @@ class BookingListSerializer(serializers.ModelSerializer):
             'special_request',
             'status',
             'status_display',
+            'payment_status',
+            'payment_status_display',
+            'payment_method',
+            'payment_method_display',
+            'paid_at',
+            'expires_at',
+            'latest_transaction',
             'created_at',
         ]
+
+    def get_payment_method_display(self, obj):
+        return obj.get_payment_method_display() if obj.payment_method else ''
+
+    def get_latest_transaction(self, obj):
+        return _serialize_latest_transaction(obj)
 
 
 class AdminBookingSerializer(serializers.ModelSerializer):
     """
-    Dùng cho Admin/Staff – hiển thị đầy đủ thông tin đơn bao gồm cả user và HDV phụ trách.
+    Dùng cho Admin/Staff – hiển thị đầy đủ thông tin đơn bao gồm cả user, thanh toán và HDV phụ trách.
     """
 
-    tour_title     = serializers.CharField(source='tour.name',       read_only=True)
-    tour_thumbnail = serializers.CharField(source='tour.thumbnail',  read_only=True)
-    status_display = serializers.CharField(source='get_status_display', read_only=True)
-    customer_name  = serializers.SerializerMethodField()
-    customer_email = serializers.SerializerMethodField()
-    is_guest       = serializers.SerializerMethodField()
+    tour_title             = serializers.CharField(source='tour.name',                   read_only=True)
+    tour_thumbnail         = serializers.CharField(source='tour.thumbnail',              read_only=True)
+    status_display         = serializers.CharField(source='get_status_display',          read_only=True)
+    payment_status_display = serializers.CharField(source='get_payment_status_display',  read_only=True)
+    payment_method_display = serializers.SerializerMethodField()
+    latest_transaction     = serializers.SerializerMethodField()
+    customer_name          = serializers.SerializerMethodField()
+    customer_email         = serializers.SerializerMethodField()
+    is_guest               = serializers.SerializerMethodField()
 
     # ── HDV phụ trách đơn ──────────────────────────────
     assigned_guide_id   = serializers.SerializerMethodField()
@@ -424,6 +481,13 @@ class AdminBookingSerializer(serializers.ModelSerializer):
             'special_request',
             'status',
             'status_display',
+            'payment_status',
+            'payment_status_display',
+            'payment_method',
+            'payment_method_display',
+            'paid_at',
+            'expires_at',
+            'latest_transaction',
             'created_at',
             'updated_at',
             # Thông tin khách hàng
@@ -436,6 +500,12 @@ class AdminBookingSerializer(serializers.ModelSerializer):
             'tour_guide_id',
             'tour_guide_name',
         ]
+
+    def get_payment_method_display(self, obj):
+        return obj.get_payment_method_display() if obj.payment_method else ''
+
+    def get_latest_transaction(self, obj):
+        return _serialize_latest_transaction(obj)
 
     def get_customer_name(self, obj):
         """Ưu tiên first_name + last_name, fallback về username hoặc contact_name."""

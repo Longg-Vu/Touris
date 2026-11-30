@@ -171,6 +171,91 @@ function DashboardPage() {
             />
           </div>
 
+          {/* ── Nhắc nhở nổi bật: Đơn đã thanh toán bị huỷ đang CHỜ HOÀN TIỀN ── */}
+          {stats.refund_pending_count > 0 && (
+            <div style={{
+              background: 'linear-gradient(135deg, #faf5ff 0%, #f3e8ff 100%)',
+              border: '1.5px solid #d8b4fe',
+              borderRadius: 16,
+              padding: '18px 22px',
+              marginBottom: 24,
+              boxShadow: '0 6px 20px rgba(124, 58, 237, 0.08)',
+            }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
+                <div>
+                  <span style={{
+                    display: 'inline-block',
+                    background: '#7c3aed',
+                    color: '#fff',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    padding: '3px 10px',
+                    borderRadius: 999,
+                    marginBottom: 6,
+                  }}>
+                    💸 YÊU CẦU HOÀN TIỀN CẦN XỬ LÝ
+                  </span>
+                  <h2 style={{ margin: 0, fontSize: '1.1rem', color: '#4c1d95', fontWeight: 800 }}>
+                    Có {stats.refund_pending_count} đơn đã thanh toán vừa bị huỷ đang chờ hoàn tiền
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate('/admin/bookings?payment_status=refund_pending')}
+                  style={{
+                    background: '#7c3aed',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: 10,
+                    padding: '9px 16px',
+                    fontSize: 13.5,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  💸 Xử lý hoàn tiền ngay →
+                </button>
+              </div>
+              {stats.refund_pending_bookings && stats.refund_pending_bookings.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {stats.refund_pending_bookings.slice(0, 3).map((rb) => (
+                    <div
+                      key={rb.id}
+                      onClick={() => navigate('/admin/bookings?payment_status=refund_pending')}
+                      style={{
+                        background: '#ffffff',
+                        border: '1px solid #e9d5ff',
+                        borderRadius: 10,
+                        padding: '10px 14px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 10,
+                        cursor: 'pointer',
+                        fontSize: 13,
+                      }}
+                    >
+                      <div>
+                        <strong style={{ color: '#4c1d95' }}>#{rb.id} ({rb.booking_code || '—'})</strong>
+                        {' · '}<strong>{rb.contact_name}</strong> ({rb.contact_phone})
+                        {' · '}<span style={{ color: '#475569' }}>{rb.tour_title}</span>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                        <span style={{ fontSize: 12, color: '#64748b' }}>
+                          {rb.payment_method === 'vnpay' ? 'VNPay' : (rb.payment_method === 'cash' ? 'Tiền mặt VP' : 'Đã TT')}
+                        </span>
+                        <strong style={{ color: '#dc2626' }}>
+                          {Number(rb.total_price).toLocaleString('vi-VN')} ₫
+                        </strong>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* ── Cảnh báo ưu tiên: Tour cần đẩy Sale gấp (Cảnh báo từ HDV) ── */}
           {stats.priority_sale_tours && stats.priority_sale_tours.length > 0 && (
             <div className="db-priority-section">

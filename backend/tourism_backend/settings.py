@@ -10,8 +10,8 @@ from dotenv import load_dotenv
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Load .env file
-load_dotenv(BASE_DIR / '.env')
+# Load .env file (override=True để nhận ngay biến mới khi Django tự reload)
+load_dotenv(BASE_DIR / '.env', override=True)
 
 # Quick-start development settings
 SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-change-this-in-production')
@@ -175,3 +175,18 @@ EMAIL_USE_TLS = True
 EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
 DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER or 'no-reply@tourism.vn')
+
+
+# VNPay Payment Gateway Settings (Sandbox / Production)
+VNPAY_TMN_CODE = os.environ.get('VNPAY_TMN_CODE', '').strip()
+VNPAY_HASH_SECRET = os.environ.get('VNPAY_HASH_SECRET', '').strip()
+VNPAY_PAYMENT_URL = os.environ.get(
+    'VNPAY_PAYMENT_URL',
+    'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
+).strip()
+VNPAY_RETURN_URL = os.environ.get(
+    'VNPAY_RETURN_URL',
+    'http://localhost:5173/payment/return',
+).strip()
+VNPAY_HOLD_MINUTES = int(os.environ.get('VNPAY_HOLD_MINUTES', 15))
+CASH_HOLD_HOURS = int(os.environ.get('CASH_HOLD_HOURS', 24))

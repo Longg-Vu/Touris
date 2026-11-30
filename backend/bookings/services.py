@@ -17,7 +17,7 @@ from django.db.models import F, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from .models import Booking
+from .models import Booking, PaymentTransaction
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -169,8 +169,41 @@ def get_upcoming_departures_summary(tour, bookings_iterable=None):
     }
 
 
+def expire_unpaid_bookings():
+    """
+    Tự động huỷ các đơn giữ chỗ CHƯA THANH TOÁN đã quá hạn `expires_at`
+    (15 phút cho thanh toán online VNPay / 24 giờ cho tiền mặt tại văn phòng)
+    để giải phóng ngay chỗ trống cho khách khác đặt.
+    """
+    now = timezone.now()
+    expired_ids = list(
+        Booking.objects.filter(
+            status=Booking.STATUS_PENDING,
+            payment_status__in=[Booking.PAYMENT_UNPAID, Booking.PAYMENT_PENDING],
+            expires_at__isnull=False,
+            expires_at__lt=now,
+        ).values_list('id', flat=True)
+    )
+    if not expired_ids:
+        return 0
+
+    Booking.objects.filter(id__in=expired_ids, status=Booking.STATUS_PENDING).update(
+        status=Booking.STATUS_CANCELLED,
+        updated_at=now,
+    )
+    PaymentTransaction.objects.filter(
+        booking_id__in=expired_ids,
+        status=PaymentTransaction.STATUS_INITIATED,
+    ).update(
+        status=PaymentTransaction.STATUS_EXPIRED,
+        updated_at=now,
+    )
+    return len(expired_ids)
+
+
 def get_booked_guests(tour, travel_date):
     """Tổng số khách (người lớn + trẻ em) của các đơn chưa huỷ, đúng ngày `travel_date`."""
+    expire_unpaid_bookings()
     agg = (
         Booking.objects
         .filter(tour=tour, travel_date=travel_date)
@@ -253,6 +286,9 @@ def auto_complete_past_bookings(force=False, wait_for_emails=False):
             _last_sweep = time.monotonic()
 
     today = timezone.localdate()
+
+    # 0. Giải phóng các đơn giữ chỗ chưa thanh toán đã hết hạn (expires_at < hiện tại)
+    expire_unpaid_bookings()
 
     # 1. Tự động huỷ các đơn CHƯA THANH TOÁN (pending) đã qua ngày khởi hành (hết hạn giữ chỗ)
     Booking.objects.filter(

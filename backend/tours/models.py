@@ -162,9 +162,21 @@ class Tour(models.Model):
 
 class SaleAlert(models.Model):
     """
-    Bảng cảnh báo từ Hướng dẫn viên gửi đến phòng Sale và Admin:
-    Báo thiếu khách, cần đẩy mạnh bán vé gom khách cho đoàn tour.
+    Bảng thông báo / cảnh báo hiển thị trên Chuông Header cho Admin & HDV:
+    - sale_shortage: HDV báo thiếu khách, cần đẩy Sale gấp
+    - booking_cancelled: Khách hàng tự huỷ đơn (chưa thanh toán)
+    - refund_required: Khách hàng huỷ đơn đã thanh toán, cần Admin xử lý hoàn tiền
     """
+    TYPE_SALE_SHORTAGE     = 'sale_shortage'
+    TYPE_BOOKING_CANCELLED = 'booking_cancelled'
+    TYPE_REFUND_REQUIRED   = 'refund_required'
+
+    ALERT_TYPE_CHOICES = [
+        (TYPE_SALE_SHORTAGE,     'Báo Sale gom khách'),
+        (TYPE_BOOKING_CANCELLED, 'Khách huỷ đơn'),
+        (TYPE_REFUND_REQUIRED,   'Cần hoàn tiền'),
+    ]
+
     tour = models.ForeignKey(
         Tour,
         on_delete=models.CASCADE,
@@ -173,9 +185,28 @@ class SaleAlert(models.Model):
     )
     sender = models.ForeignKey(
         settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
         related_name='sent_sale_alerts',
-        verbose_name='Người gửi (HDV)'
+        verbose_name='Người gửi'
+    )
+    alert_type = models.CharField(
+        max_length=30,
+        choices=ALERT_TYPE_CHOICES,
+        default=TYPE_SALE_SHORTAGE,
+        verbose_name='Loại thông báo',
+    )
+    booking_id = models.PositiveIntegerField(
+        null=True,
+        blank=True,
+        verbose_name='ID đơn đặt tour liên quan',
+    )
+    booking_code = models.CharField(
+        max_length=50,
+        blank=True,
+        default='',
+        verbose_name='Mã đơn đặt tour liên quan',
     )
     title = models.CharField(max_length=255, verbose_name='Tiêu đề cảnh báo')
     message = models.TextField(verbose_name='Nội dung cảnh báo')
@@ -188,11 +219,12 @@ class SaleAlert(models.Model):
     class Meta:
         db_table = 'tour_sale_alerts'
         ordering = ['-created_at']
-        verbose_name = 'Cảnh báo Sale'
-        verbose_name_plural = 'Cảnh báo Sale'
+        verbose_name = 'Cảnh báo & Thông báo'
+        verbose_name_plural = 'Cảnh báo & Thông báo'
 
     def __str__(self):
-        return f"[{self.tour.name}] - Thiếu {self.shortage_count} khách (bởi {self.sender.username})"
+        sender_name = self.sender.username if self.sender else 'Hệ thống'
+        return f"[{self.get_alert_type_display()}] {self.tour.name} ({sender_name})"
 
 
 class Favorite(models.Model):

@@ -15,6 +15,7 @@ import FavoritesPage from './pages/public/FavoritesPage';
 import AboutPage from './pages/public/AboutPage';
 import DestinationsPage from './pages/public/DestinationsPage';
 import ContactPage from './pages/public/ContactPage';
+import PaymentReturnPage from './pages/public/PaymentReturnPage';
 import NotFoundPage from './pages/public/NotFoundPage';
 import { FavoritesProvider } from './context/FavoritesContext';
 
@@ -103,6 +104,7 @@ function App() {
                     <Route path="/favorites" element={<FavoritesPage />} />
                     <Route path="/about" element={<AboutPage />} />
                     <Route path="/contact" element={<ContactPage />} />
+                    <Route path="/payment/return" element={<PaymentReturnPage />} />
 
                     {/* Auth Routes – tự động bật modal đăng nhập/đăng ký */}
                     <Route path="/login"    element={<AuthRouteWrapper defaultTab="login" />} />

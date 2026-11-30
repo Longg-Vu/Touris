@@ -34,6 +34,32 @@ class Booking(models.Model):
         (STATUS_COMPLETED, 'Hoàn thành'),
     ]
 
+    # ── Trạng thái thanh toán (tách bạch với trạng thái chuyến đi) ──
+    PAYMENT_UNPAID         = 'unpaid'
+    PAYMENT_PENDING        = 'pending'
+    PAYMENT_PAID           = 'paid'
+    PAYMENT_REFUND_PENDING = 'refund_pending'
+    PAYMENT_REFUNDED       = 'refunded'
+
+    PAYMENT_STATUS_CHOICES = [
+        (PAYMENT_UNPAID,         'Chưa thanh toán'),
+        (PAYMENT_PENDING,        'Chờ thanh toán'),
+        (PAYMENT_PAID,           'Đã thanh toán'),
+        (PAYMENT_REFUND_PENDING, 'Chờ hoàn tiền'),
+        (PAYMENT_REFUNDED,       'Đã hoàn tiền'),
+    ]
+
+    # ── Phương thức thanh toán ─────────────────────────────
+    METHOD_VNPAY         = 'vnpay'
+    METHOD_CASH          = 'cash'
+    METHOD_BANK_TRANSFER = 'bank_transfer'
+
+    PAYMENT_METHOD_CHOICES = [
+        (METHOD_VNPAY,         'VNPay'),
+        (METHOD_CASH,          'Tiền mặt tại văn phòng'),
+        (METHOD_BANK_TRANSFER, 'Chuyển khoản ngân hàng'),
+    ]
+
     # ── Khoá ngoại ─────────────────────────────────────────
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -89,6 +115,29 @@ class Booking(models.Model):
         choices=STATUS_CHOICES,
         default=STATUS_PENDING,
         verbose_name='Trạng thái',
+    )
+    payment_status = models.CharField(
+        max_length=20,
+        choices=PAYMENT_STATUS_CHOICES,
+        default=PAYMENT_UNPAID,
+        verbose_name='Trạng thái thanh toán',
+    )
+    payment_method = models.CharField(
+        max_length=30,
+        choices=PAYMENT_METHOD_CHOICES,
+        blank=True,
+        default='',
+        verbose_name='Phương thức thanh toán',
+    )
+    paid_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Thời điểm thanh toán',
+    )
+    expires_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Hạn giữ chỗ',
     )
 
     # ── Timestamps ──────────────────────────────────────────
@@ -184,4 +233,120 @@ class ConsultationRequest(models.Model):
     def __str__(self):
         tour_str = f" - {self.tour.name}" if self.tour else ""
         return f"[{self.get_status_display()}] {self.customer_name} ({self.phone}){tour_str}"
+
+
+class PaymentTransaction(models.Model):
+    """
+    Sổ lưu lịch sử từng giao dịch thanh toán của đơn đặt tour (VNPay / Tiền mặt).
+    Một đơn có thể có nhiều lần thử thanh toán (ví dụ: lần 1 huỷ trên VNPay, lần 2 thanh toán thành công).
+    """
+    PROVIDER_VNPAY = 'vnpay'
+    PROVIDER_CASH  = 'cash'
+
+    PROVIDER_CHOICES = [
+        (PROVIDER_VNPAY, 'VNPay'),
+        (PROVIDER_CASH,  'Tiền mặt tại văn phòng'),
+    ]
+
+    STATUS_INITIATED = 'initiated'
+    STATUS_PAID      = 'paid'
+    STATUS_FAILED    = 'failed'
+    STATUS_CANCELLED = 'cancelled'
+    STATUS_EXPIRED   = 'expired'
+    STATUS_REFUNDED  = 'refunded'
+
+    STATUS_CHOICES = [
+        (STATUS_INITIATED, 'Khởi tạo'),
+        (STATUS_PAID,      'Thành công'),
+        (STATUS_FAILED,    'Thất bại'),
+        (STATUS_CANCELLED, 'Khách huỷ'),
+        (STATUS_EXPIRED,   'Hết hạn'),
+        (STATUS_REFUNDED,  'Đã hoàn tiền'),
+    ]
+
+    booking = models.ForeignKey(
+        Booking,
+        on_delete=models.CASCADE,
+        related_name='transactions',
+        verbose_name='Đơn đặt tour',
+    )
+    provider = models.CharField(
+        max_length=30,
+        choices=PROVIDER_CHOICES,
+        default=PROVIDER_VNPAY,
+        verbose_name='Cổng thanh toán',
+    )
+    txn_ref = models.CharField(
+        max_length=100,
+        unique=True,
+        verbose_name='Mã giao dịch hệ thống',
+    )
+    provider_txn_no = models.CharField(
+        max_length=100,
+        blank=True,
+        default='',
+        verbose_name='Mã giao dịch cổng TT',
+    )
+    bank_code = models.CharField(
+        max_length=50,
+        blank=True,
+        default='',
+        verbose_name='Ngân hàng',
+    )
+    card_type = models.CharField(
+        max_length=50,
+        blank=True,
+        default='',
+        verbose_name='Loại thẻ',
+    )
+    amount = models.DecimalField(
+        max_digits=14,
+        decimal_places=0,
+        verbose_name='Số tiền',
+    )
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default=STATUS_INITIATED,
+        verbose_name='Trạng thái giao dịch',
+    )
+    response_code = models.CharField(
+        max_length=20,
+        blank=True,
+        default='',
+        verbose_name='Mã phản hồi',
+    )
+    order_info = models.CharField(
+        max_length=255,
+        blank=True,
+        default='',
+        verbose_name='Nội dung giao dịch',
+    )
+    payment_url = models.TextField(
+        blank=True,
+        default='',
+        verbose_name='URL thanh toán',
+    )
+    raw_response = models.JSONField(
+        default=dict,
+        blank=True,
+        verbose_name='Dữ liệu gốc từ cổng TT',
+    )
+    paid_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Thời điểm thanh toán',
+    )
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name='Ngày tạo')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='Cập nhật')
+
+    class Meta:
+        db_table = 'payment_transactions'
+        ordering = ['-created_at']
+        verbose_name = 'Giao dịch thanh toán'
+        verbose_name_plural = 'Giao dịch thanh toán'
+
+    def __str__(self):
+        return f"[{self.get_provider_display()}] {self.txn_ref} ({self.get_status_display()})"
+
 

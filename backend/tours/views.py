@@ -788,14 +788,21 @@ class AdminTourViewSet(viewsets.ModelViewSet):
             'message': f"Tour đã {'gắn cờ cần Sale gấp' if tour.is_priority_sale else 'gỡ cờ ưu tiên Sale'}.",
         })
 
+    def _scoped_alerts_qs(self, user):
+        qs = SaleAlert.objects.select_related('tour', 'sender')
+        if not user.is_superuser:
+            qs = qs.filter(tour__guide=user)
+        return qs
+
     @action(detail=False, methods=['get'], url_path='notifications')
     def get_notifications(self, request):
         """
         GET /api/tours/admin/tours/notifications/
-        Lấy danh sách thông báo cảnh báo phòng Sale (kèm số chưa đọc).
+        Lấy danh sách thông báo trên Chuông Header (Admin thấy toàn bộ; HDV thấy tour mình phụ trách).
         """
-        alerts = SaleAlert.objects.select_related('tour', 'sender').order_by('-created_at')[:30]
-        unread_count = SaleAlert.objects.filter(is_read=False).count()
+        base_qs = self._scoped_alerts_qs(request.user)
+        alerts = base_qs.order_by('-created_at')[:30]
+        unread_count = base_qs.filter(is_read=False).count()
         return Response({
             'unread_count': unread_count,
             'results': SaleAlertSerializer(alerts, many=True).data,
@@ -807,11 +814,12 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         POST /api/tours/admin/tours/notifications/{alert_id}/mark-read/
         Đánh dấu 1 thông báo là đã đọc.
         """
+        base_qs = self._scoped_alerts_qs(request.user)
         try:
-            alert = SaleAlert.objects.get(id=alert_id)
+            alert = base_qs.get(id=alert_id)
             alert.is_read = True
             alert.save(update_fields=['is_read'])
-            unread_count = SaleAlert.objects.filter(is_read=False).count()
+            unread_count = base_qs.filter(is_read=False).count()
             return Response({'success': True, 'unread_count': unread_count})
         except SaleAlert.DoesNotExist:
             return Response({'error': 'Không tìm thấy thông báo'}, status=status.HTTP_404_NOT_FOUND)
@@ -820,9 +828,9 @@ class AdminTourViewSet(viewsets.ModelViewSet):
     def mark_all_notifications_read(self, request):
         """
         POST /api/tours/admin/tours/notifications/mark-all-read/
-        Đánh dấu tất cả thông báo là đã đọc.
+        Đánh dấu tất cả thông báo trong phạm vi là đã đọc.
         """
-        SaleAlert.objects.filter(is_read=False).update(is_read=True)
+        self._scoped_alerts_qs(request.user).filter(is_read=False).update(is_read=True)
         return Response({'success': True, 'unread_count': 0})
 
 

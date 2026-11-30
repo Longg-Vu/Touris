@@ -81,8 +81,19 @@ export const bookingAPI = {
   getById: (id) => api.get(`/bookings/bookings/${id}/`),
   create: (data) => api.post('/bookings/bookings/', data),
   cancel: (id, data = {}) => api.post(`/bookings/bookings/${id}/cancel/`, data),
-  pay: (id, method) => api.post(`/bookings/bookings/${id}/pay/`, { method }),
+  pay: (id, method = 'cash') => api.post(`/bookings/bookings/${id}/pay/`, { method }),
   lookup: (params) => api.get('/bookings/bookings/lookup/', { params }),
+};
+
+// ==================== PAYMENTS (VNPay & Cash) ====================
+export const paymentAPI = {
+  createVNPay: (bookingId, data = {}) =>
+    api.post('/bookings/payments/vnpay/create/', { booking_id: bookingId, ...data }),
+  verifyVNPayReturn: (queryString) => {
+    const qs = queryString && queryString.startsWith('?') ? queryString : `?${queryString || ''}`;
+    return api.get(`/bookings/payments/vnpay/return/${qs}`);
+  },
+  selectCash: (bookingId) => api.post(`/bookings/bookings/${bookingId}/pay/`, { method: 'cash' }),
 };
 
 // ==================== BOOKINGS (Admin) ====================
@@ -93,6 +104,7 @@ export const adminBookingAPI = {
   confirm: (id) => api.post(`/bookings/admin/bookings/${id}/confirm/`),
   complete: (id) => api.post(`/bookings/admin/bookings/${id}/complete/`),
   cancel: (id) => api.post(`/bookings/admin/bookings/${id}/cancel/`),
+  markRefunded: (id) => api.post(`/bookings/admin/bookings/${id}/mark-refunded/`),
   reassign: (id, guideId) => api.post(`/bookings/admin/bookings/${id}/reassign/`, { guide_id: guideId }),
 };
 

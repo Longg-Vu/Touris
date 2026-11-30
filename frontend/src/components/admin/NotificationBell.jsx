@@ -121,7 +121,13 @@ function NotificationBell() {
       }
     }
     setIsOpen(false);
-    navigate(`/admin/tours?manifest=${alert.tour}&time_filter=all`);
+    if (alert.alert_type === 'refund_required') {
+      navigate('/admin/bookings?payment_status=refund_pending');
+    } else if (alert.alert_type === 'booking_cancelled') {
+      navigate('/admin/bookings?status=cancelled');
+    } else {
+      navigate(`/admin/tours?manifest=${alert.tour}&time_filter=all`);
+    }
   };
 
   /* ── Đánh dấu tất cả là đã đọc ──────────────────────────────── */
@@ -178,39 +184,88 @@ function NotificationBell() {
             {notifications.length === 0 ? (
               <div className="notif-empty">
                 <span className="notif-empty-icon">🔕</span>
-                <p>Hiện không có cảnh báo nào từ HDV</p>
-                <small>Khi HDV bấm báo Sale cho đoàn thiếu khách, thông báo sẽ hiển thị tại đây.</small>
+                <p>Hiện không có thông báo mới</p>
+                <small>Các cảnh báo báo Sale, khách huỷ đơn và yêu cầu hoàn tiền sẽ hiển thị tại đây.</small>
               </div>
             ) : (
-              notifications.map((alert) => (
-                <div
-                  key={alert.id}
-                  className={`notif-item ${!alert.is_read ? 'unread' : ''}`}
-                  onClick={() => handleItemClick(alert)}
-                >
-                  <div className="notif-item-icon">
-                    <span className="notif-alert-badge">🚨</span>
-                  </div>
-                  <div className="notif-item-content">
-                    <div className="notif-item-top">
-                      <span className="notif-item-tour">{alert.tour_name}</span>
-                      <span className="notif-item-time">{formatTimeAgo(alert.created_at)}</span>
-                    </div>
-                    <div className="notif-item-status">
-                      <span className="notif-status-shortage">
-                        Thiếu <strong>{alert.shortage_count} khách</strong>
+              notifications.map((alert) => {
+                const isRefund = alert.alert_type === 'refund_required';
+                const isCancel = alert.alert_type === 'booking_cancelled';
+                const icon = isRefund ? '💸' : (isCancel ? '❌' : '🚨');
+                return (
+                  <div
+                    key={alert.id}
+                    className={`notif-item ${!alert.is_read ? 'unread' : ''}`}
+                    onClick={() => handleItemClick(alert)}
+                  >
+                    <div className="notif-item-icon">
+                      <span
+                        className="notif-alert-badge"
+                        style={
+                          isRefund
+                            ? { background: '#f3e8ff', color: '#7c3aed' }
+                            : isCancel
+                              ? { background: '#fef3c7', color: '#b45309' }
+                              : undefined
+                        }
+                      >
+                        {icon}
                       </span>
-                      <span className="notif-status-progress">
-                        ({alert.current_booked}/{alert.target_participants} khách)
-                      </span>
                     </div>
-                    <div className="notif-item-sender">
-                      👨‍✈️ HDV: <strong>{alert.sender_name}</strong>
+                    <div className="notif-item-content">
+                      <div className="notif-item-top">
+                        <span className="notif-item-tour">{alert.tour_name}</span>
+                        <span className="notif-item-time">{formatTimeAgo(alert.created_at)}</span>
+                      </div>
+
+                      {isRefund || isCancel ? (
+                        <>
+                          <div className="notif-item-status" style={{ flexWrap: 'wrap', gap: 6 }}>
+                            <span
+                              style={{
+                                fontSize: '0.74rem',
+                                fontWeight: 700,
+                                padding: '2px 7px',
+                                borderRadius: 4,
+                                background: isRefund ? '#f3e8ff' : '#fef3c7',
+                                color: isRefund ? '#7c3aed' : '#b45309',
+                              }}
+                            >
+                              {isRefund ? '💸 Cần hoàn tiền 100%' : '❌ Huỷ đơn (Chưa TT)'}
+                            </span>
+                            {alert.booking_code && (
+                              <span className="notif-status-progress" style={{ fontWeight: 600 }}>
+                                {alert.booking_code}
+                              </span>
+                            )}
+                          </div>
+                          <div
+                            className="notif-item-sender"
+                            style={{ whiteSpace: 'normal', lineHeight: 1.4, marginTop: 3 }}
+                          >
+                            {alert.message?.split('\n')[0]}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div className="notif-item-status">
+                            <span className="notif-status-shortage">
+                              Thiếu <strong>{alert.shortage_count} khách</strong>
+                            </span>
+                            <span className="notif-status-progress">
+                              ({alert.current_booked}/{alert.target_participants} khách)
+                            </span>
+                          </div>
+                          <div className="notif-item-sender">
+                            👨‍✈️ HDV: <strong>{alert.sender_name}</strong>
+                          </div>
+                        </>
+                      )}
                     </div>
+                    {!alert.is_read && <span className="notif-unread-dot" />}
                   </div>
-                  {!alert.is_read && <span className="notif-unread-dot" />}
-                </div>
-              ))
+                );
+              })
             )}
           </div>
 

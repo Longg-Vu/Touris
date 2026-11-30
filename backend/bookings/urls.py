@@ -26,6 +26,9 @@ from .views import (
     dashboard_stats,
     ConsultationViewSet,
     AdminConsultationViewSet,
+    vnpay_create_payment,
+    vnpay_return,
+    vnpay_ipn,
 )
 
 # ── Customer router ────────────────────────────────────────
@@ -42,4 +45,8 @@ urlpatterns = [
     path('', include(router.urls)),
     path('admin/', include(admin_router.urls)),
     path('stats/', dashboard_stats, name='dashboard-stats'),
+    # ── VNPay Payment Gateway ──
+    path('payments/vnpay/create/', vnpay_create_payment, name='vnpay-create-payment'),
+    path('payments/vnpay/return/', vnpay_return, name='vnpay-return'),
+    path('payments/vnpay/ipn/', vnpay_ipn, name='vnpay-ipn'),
 ]

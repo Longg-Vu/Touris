@@ -331,17 +331,22 @@ class AdminTourSerializer(serializers.ModelSerializer):
 
 class SaleAlertSerializer(serializers.ModelSerializer):
     """
-    Serializer cho danh sách thông báo cảnh báo từ HDV gửi đến phòng Sale & Admin
+    Serializer cho danh sách thông báo trên Chuông Header (Báo Sale, Khách huỷ đơn, Chờ hoàn tiền)
     """
-    tour_name      = serializers.CharField(source='tour.name', read_only=True)
-    tour_thumbnail = serializers.CharField(source='tour.thumbnail', read_only=True)
-    sender_name    = serializers.SerializerMethodField(read_only=True)
-    sender_avatar  = serializers.CharField(source='sender.avatar', read_only=True)
+    tour_name          = serializers.CharField(source='tour.name', read_only=True)
+    tour_thumbnail     = serializers.CharField(source='tour.thumbnail', read_only=True)
+    alert_type_display = serializers.CharField(source='get_alert_type_display', read_only=True)
+    sender_name        = serializers.SerializerMethodField(read_only=True)
+    sender_avatar      = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = SaleAlert
         fields = [
             'id',
+            'alert_type',
+            'alert_type_display',
+            'booking_id',
+            'booking_code',
             'tour',
             'tour_name',
             'tour_thumbnail',
@@ -363,6 +368,9 @@ class SaleAlertSerializer(serializers.ModelSerializer):
             return 'Hệ thống'
         full = f"{obj.sender.first_name} {obj.sender.last_name}".strip()
         return full if full else obj.sender.username
+
+    def get_sender_avatar(self, obj):
+        return getattr(obj.sender, 'avatar', None) if obj.sender else None
 
 
 class FavoriteSerializer(serializers.ModelSerializer):

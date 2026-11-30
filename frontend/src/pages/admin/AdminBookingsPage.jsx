@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import AdminLayout from '../../components/admin/AdminLayout';
 import { adminBookingAPI, adminUserAPI } from '../../api/services';
 import { useAuth } from '../../context/AuthContext';
@@ -18,6 +19,14 @@ const STATUS_LABEL = {
   confirmed: 'Đã xác nhận',
   completed: 'Hoàn thành',
   cancelled: 'Đã huỷ',
+};
+
+const PAYMENT_BADGE = {
+  unpaid:         { label: 'Chưa TT',       bg: '#fef3c7', color: '#b45309', icon: '⏳' },
+  pending:        { label: 'Chờ thanh toán', bg: '#e0f2fe', color: '#0369a1', icon: '🕒' },
+  paid:           { label: 'Đã thanh toán', bg: '#dcfce7', color: '#15803d', icon: '💳' },
+  refund_pending: { label: 'Chờ hoàn tiền', bg: '#f3e8ff', color: '#7c3aed', icon: '💸' },
+  refunded:       { label: 'Đã hoàn tiền',  bg: '#ccfbf1', color: '#0f766e', icon: '✅' },
 };
 
 /* ─── Modal Chuyển HDV (Reassign) ─────────────────────── */
@@ -106,12 +115,15 @@ function ReassignModal({ booking, guides, onClose, onReassign, loading }) {
 }
 
 /* ─── Modal Xem chi tiết đơn ──────────────────────────── */
-function BookingDetailModal({ booking, onClose, onConfirm, onComplete, onCancel, onOpenReassign, actionLoading, isAdmin }) {
+function BookingDetailModal({ booking, onClose, onConfirm, onComplete, onCancel, onMarkRefunded, onOpenReassign, actionLoading, isAdmin }) {
   if (!booking) return null;
 
-  const canConfirm  = booking.status === 'pending';
-  const canComplete = booking.status === 'confirmed';
-  const canCancel   = booking.status !== 'cancelled' && booking.status !== 'completed';
+  const canConfirm    = booking.status === 'pending';
+  const canComplete   = booking.status === 'confirmed';
+  const canCancel     = booking.status !== 'cancelled' && booking.status !== 'completed';
+  const canMarkRefund = isAdmin && booking.payment_status === 'refund_pending';
+  const payBadge      = PAYMENT_BADGE[booking.payment_status] || PAYMENT_BADGE.unpaid;
+  const txn           = booking.latest_transaction;
 
   // Kiểm tra xem đơn đã bị reassign (assigned_guide khác tour.guide)
   const isReassigned = booking.assigned_guide_id && booking.tour_guide_id &&
@@ -225,9 +237,23 @@ function BookingDetailModal({ booking, onClose, onConfirm, onComplete, onCancel,
             )}
           </div>
 
-          {/* Giá tiền */}
+          {/* Giá tiền & Giao dịch thanh toán */}
           <div className="abm-modal-section">
-            <h4>💰 Thanh toán</h4>
+            <h4 style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+              <span>💰 Thanh toán</span>
+              <span style={{
+                fontSize: 12,
+                fontWeight: 700,
+                padding: '3px 10px',
+                borderRadius: 999,
+                background: payBadge.bg,
+                color: payBadge.color,
+              }}>
+                {payBadge.icon} {booking.payment_method === 'cash' && booking.payment_status === 'pending'
+                  ? 'Chờ thu tiền mặt'
+                  : payBadge.label}
+              </span>
+            </h4>
             <div className="abm-modal-pricing">
               <div className="abm-modal-pricing-row">
                 <span>Giá người lớn × {booking.num_adults}</span>
@@ -243,6 +269,30 @@ function BookingDetailModal({ booking, onClose, onConfirm, onComplete, onCancel,
                 <span>Tổng tiền</span>
                 <span>{Number(booking.total_price).toLocaleString('vi-VN')} ₫</span>
               </div>
+              {booking.payment_method_display && (
+                <div className="abm-modal-pricing-row" style={{ fontSize: 12.5, color: '#475569' }}>
+                  <span>Phương thức</span>
+                  <strong>{booking.payment_method_display}{txn?.bank_code ? ` (${txn.bank_code})` : ''}</strong>
+                </div>
+              )}
+              {txn?.provider_txn_no && (
+                <div className="abm-modal-pricing-row" style={{ fontSize: 12.5, color: '#0369a1' }}>
+                  <span>Mã giao dịch VNPay</span>
+                  <strong style={{ fontFamily: 'monospace' }}>{txn.provider_txn_no}</strong>
+                </div>
+              )}
+              {booking.paid_at && (
+                <div className="abm-modal-pricing-row" style={{ fontSize: 12.5, color: '#15803d' }}>
+                  <span>Thời điểm thanh toán</span>
+                  <span>{new Date(booking.paid_at).toLocaleString('vi-VN')}</span>
+                </div>
+              )}
+              {booking.status === 'pending' && booking.expires_at && (
+                <div className="abm-modal-pricing-row" style={{ fontSize: 12.5, color: '#b45309' }}>
+                  <span>Hạn giữ chỗ</span>
+                  <span>{new Date(booking.expires_at).toLocaleString('vi-VN')}</span>
+                </div>
+              )}
             </div>
           </div>
 
@@ -261,7 +311,17 @@ function BookingDetailModal({ booking, onClose, onConfirm, onComplete, onCancel,
               onClick={() => onConfirm(booking.id)}
               disabled={actionLoading}
             >
-              {actionLoading ? '...' : '✅ Xác nhận đơn'}
+              {actionLoading ? '...' : (booking.payment_method === 'cash' ? '💵 Xác nhận thu tiền mặt' : '✅ Xác nhận đơn')}
+            </button>
+          )}
+          {canMarkRefund && (
+            <button
+              className="abm-btn abm-btn-complete"
+              style={{ background: '#7c3aed' }}
+              onClick={() => onMarkRefunded(booking.id)}
+              disabled={actionLoading}
+            >
+              {actionLoading ? '...' : '💸 Đánh dấu đã hoàn tiền'}
             </button>
           )}
           {canComplete && (
@@ -294,17 +354,39 @@ function BookingDetailModal({ booking, onClose, onConfirm, onComplete, onCancel,
 /* ─── Main Component ────────────────────────────────────── */
 function AdminBookingsPage() {
   const { isAdmin } = useAuth();
-  const [bookings, setBookings]         = useState([]);
-  const [loading, setLoading]           = useState(true);
-  const [error, setError]               = useState('');
-  const [search, setSearch]             = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
-  const [guideFilter, setGuideFilter]   = useState('');   // chỉ Admin dùng
-  const [selected, setSelected]         = useState(null); // modal chi tiết
-  const [reassignTarget, setReassignTarget] = useState(null); // modal reassign
-  const [actionLoading, setActionLoading]   = useState(false);
-  const [toast, setToast]               = useState('');
-  const [guides, setGuides]             = useState([]);   // danh sách HDV
+  const [searchParams] = useSearchParams();
+  const [bookings, setBookings]                   = useState([]);
+  const [loading, setLoading]                     = useState(true);
+  const [error, setError]                         = useState('');
+  const [search, setSearch]                       = useState(searchParams.get('search') || '');
+  const [statusFilter, setStatusFilter]           = useState(searchParams.get('status') || '');
+  const [paymentStatusFilter, setPaymentStatusFilter] = useState(searchParams.get('payment_status') || '');
+  const [guideFilter, setGuideFilter]             = useState('');   // chỉ Admin dùng
+  const [selected, setSelected]                   = useState(null); // modal chi tiết
+  const [reassignTarget, setReassignTarget]       = useState(null); // modal reassign
+  const [actionLoading, setActionLoading]         = useState(false);
+  const [toast, setToast]                         = useState('');
+  const [guides, setGuides]                       = useState([]);   // danh sách HDV
+
+  // Đồng bộ khi bấm từ Chuông thông báo / Dashboard sang trang Quản lý đơn
+  useEffect(() => {
+    const urlStatus = searchParams.get('status');
+    const urlPayStatus = searchParams.get('payment_status');
+    const urlSearch = searchParams.get('search');
+    if (urlPayStatus !== null) {
+      setPaymentStatusFilter(urlPayStatus);
+      setStatusFilter('');
+      setPage(1);
+    } else if (urlStatus !== null) {
+      setStatusFilter(urlStatus);
+      setPaymentStatusFilter('');
+      setPage(1);
+    }
+    if (urlSearch !== null) {
+      setSearch(urlSearch);
+      setPage(1);
+    }
+  }, [searchParams]);
 
   // Phân trang & Đếm trạng thái
   const [page, setPage]                 = useState(1);
@@ -346,9 +428,10 @@ function AdminBookingsPage() {
     setError('');
     try {
       const params = { page, page_size: PAGE_SIZE };
-      if (statusFilter) params.status = statusFilter;
-      if (search)       params.search = search;
-      if (isAdmin && guideFilter) params.guide = guideFilter;
+      if (statusFilter)        params.status         = statusFilter;
+      if (paymentStatusFilter) params.payment_status = paymentStatusFilter;
+      if (search)              params.search         = search;
+      if (isAdmin && guideFilter) params.guide       = guideFilter;
 
       const res = await adminBookingAPI.getAll(params);
       if (res.data?.results !== undefined) {
@@ -364,7 +447,7 @@ function AdminBookingsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, search, statusFilter, guideFilter, isAdmin]);
+  }, [page, search, statusFilter, paymentStatusFilter, guideFilter, isAdmin]);
 
   useEffect(() => {
     const timer = setTimeout(() => fetchBookings(), 300);
@@ -384,6 +467,13 @@ function AdminBookingsPage() {
 
   const handleStatusChange = (val) => {
     setStatusFilter(val);
+    setPaymentStatusFilter('');
+    setPage(1);
+  };
+
+  const handleRefundPendingTab = () => {
+    setStatusFilter('');
+    setPaymentStatusFilter('refund_pending');
     setPage(1);
   };
 
@@ -414,9 +504,10 @@ function AdminBookingsPage() {
     }
   };
 
-  const handleConfirm  = (id) => handleAction(id, adminBookingAPI.confirm,  '✅ Đã xác nhận đơn!');
-  const handleComplete = (id) => handleAction(id, adminBookingAPI.complete,  '🏁 Tour đã hoàn thành!');
-  const handleCancel   = (id) => handleAction(id, adminBookingAPI.cancel,    '❌ Đã huỷ đơn!');
+  const handleConfirm      = (id) => handleAction(id, adminBookingAPI.confirm,      '✅ Đã xác nhận thu tiền & duyệt đơn!');
+  const handleComplete     = (id) => handleAction(id, adminBookingAPI.complete,     '🏁 Tour đã hoàn thành!');
+  const handleCancel       = (id) => handleAction(id, adminBookingAPI.cancel,       '❌ Đã huỷ đơn!');
+  const handleMarkRefunded = (id) => handleAction(id, adminBookingAPI.markRefunded, '💸 Đã đánh dấu hoàn tiền & gửi email cho khách!');
 
   const handleReassign = async (bookingId, guideId) => {
     setActionLoading(true);
@@ -508,7 +599,7 @@ function AdminBookingsPage() {
             return (
               <button
                 key={opt.value}
-                className={`abm-status-tab ${statusFilter === opt.value ? 'active' : ''}`}
+                className={`abm-status-tab ${!paymentStatusFilter && statusFilter === opt.value ? 'active' : ''}`}
                 onClick={() => handleStatusChange(opt.value)}
               >
                 {opt.label}
@@ -518,6 +609,26 @@ function AdminBookingsPage() {
               </button>
             );
           })}
+          <button
+            type="button"
+            className={`abm-status-tab ${paymentStatusFilter === 'refund_pending' ? 'active' : ''}`}
+            onClick={handleRefundPendingTab}
+            style={
+              paymentStatusFilter === 'refund_pending'
+                ? { background: '#7c3aed', borderColor: '#7c3aed', color: '#fff' }
+                : (statusCounts.refund_pending > 0 ? { borderColor: '#d8b4fe', color: '#7c3aed', background: '#faf5ff' } : undefined)
+            }
+          >
+            💸 Chờ hoàn tiền
+            {statusCounts.refund_pending > 0 && (
+              <span
+                className="abm-tab-count"
+                style={paymentStatusFilter === 'refund_pending' ? { background: 'rgba(255,255,255,0.25)', color: '#fff' } : { background: '#7c3aed', color: '#fff' }}
+              >
+                {statusCounts.refund_pending}
+              </span>
+            )}
+          </button>
         </div>
       </div>
 
@@ -547,6 +658,7 @@ function AdminBookingsPage() {
                   <th>Tổng tiền</th>
                   {isAdmin && <th>HDV phụ trách</th>}
                   <th>Ngày đặt</th>
+                  <th>Thanh toán</th>
                   <th>Trạng thái</th>
                   <th>Hành động</th>
                 </tr>
@@ -554,7 +666,7 @@ function AdminBookingsPage() {
               <tbody>
                 {bookings.length === 0 ? (
                   <tr>
-                    <td colSpan={isAdmin ? 10 : 9} className="abm-empty">
+                    <td colSpan={isAdmin ? 11 : 10} className="abm-empty">
                       <div>
                         <div className="abm-empty-icon">📭</div>
                         <div>
@@ -640,6 +752,43 @@ function AdminBookingsPage() {
                         {new Date(b.created_at).toLocaleDateString('vi-VN')}
                       </td>
                       <td>
+                        {(() => {
+                          const pb = PAYMENT_BADGE[b.payment_status] || PAYMENT_BADGE.unpaid;
+                          const txn = b.latest_transaction;
+                          const label = b.payment_method === 'cash' && b.payment_status === 'pending'
+                            ? 'Chờ thu tiền mặt'
+                            : pb.label;
+                          return (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                              <span style={{
+                                fontSize: '0.73rem',
+                                fontWeight: 700,
+                                padding: '2px 8px',
+                                borderRadius: 999,
+                                background: pb.bg,
+                                color: pb.color,
+                                width: 'fit-content',
+                                whiteSpace: 'nowrap',
+                              }}>
+                                {pb.icon} {label}
+                              </span>
+                              {b.payment_method && (
+                                <span style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                                  {b.payment_method === 'vnpay'
+                                    ? `VNPay${txn?.bank_code ? ` · ${txn.bank_code}` : ''}`
+                                    : (b.payment_method === 'cash' ? 'Tiền mặt VP' : b.payment_method_display)}
+                                </span>
+                              )}
+                              {txn?.provider_txn_no && (
+                                <span style={{ fontSize: '0.68rem', color: '#0369a1', fontFamily: 'monospace' }}>
+                                  GD: {txn.provider_txn_no}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </td>
+                      <td>
                         <span className={`abm-status-badge abm-status-${b.status}`}>
                           {STATUS_LABEL[b.status]}
                         </span>
@@ -654,14 +803,25 @@ function AdminBookingsPage() {
                           >
                             👁️
                           </button>
-                          {/* Xác nhận nhanh */}
+                          {/* Xác nhận nhanh / Thu tiền mặt */}
                           {b.status === 'pending' && (
                             <button
                               className="abm-action-btn abm-action-confirm"
                               onClick={() => handleConfirm(b.id)}
-                              title="Xác nhận đơn"
+                              title={b.payment_method === 'cash' ? 'Xác nhận đã thu tiền mặt' : 'Xác nhận đơn'}
                             >
-                              ✅
+                              {b.payment_method === 'cash' ? '💵' : '✅'}
+                            </button>
+                          )}
+                          {/* Đánh dấu đã hoàn tiền – chỉ Admin */}
+                          {isAdmin && b.payment_status === 'refund_pending' && (
+                            <button
+                              className="abm-action-btn"
+                              style={{ background: '#f3e8ff', color: '#7c3aed', border: '1px solid #ddd6fe' }}
+                              onClick={() => handleMarkRefunded(b.id)}
+                              title="Đánh dấu đã hoàn tiền cho khách"
+                            >
+                              💸
                             </button>
                           )}
                           {/* Hoàn thành nhanh */}
@@ -791,6 +951,7 @@ function AdminBookingsPage() {
         onConfirm={handleConfirm}
         onComplete={handleComplete}
         onCancel={handleCancel}
+        onMarkRefunded={handleMarkRefunded}
         onOpenReassign={(b) => setReassignTarget(b)}
         actionLoading={actionLoading}
         isAdmin={isAdmin}
