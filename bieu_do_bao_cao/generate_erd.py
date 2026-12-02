@@ -84,7 +84,7 @@ def draw_orth_relation(draw, p_start, p_end, channel_x, card_start="n", card_end
 
 
 def generate_compact_erd():
-    """Hinh_2_10_ERD_RutGon.png - Chữ to rõ nét cho trang Word A4"""
+    """Hinh_2_10_ERD_RutGon.png - Chữ to rõ nét cho trang Word A4 (12 bảng)"""
     W, H = 1560, 1340
     img = Image.new("RGB", (W, H), "#ffffff")
     draw = ImageDraw.Draw(img)
@@ -92,7 +92,7 @@ def generate_compact_erd():
     draw.rectangle([12, 12, W - 12, H - 12], fill="#ffffff", outline="#0f172a", width=3)
     draw.rectangle([12, 12, W - 12, 74], fill="#e2e8f0", outline="#0f172a", width=3)
     font_banner = get_font(24, bold=True)
-    banner_text = "SƠ ĐỒ QUAN HỆ THỰC THỂ RÚT GỌN (ERD) - HỆ THỐNG ĐẶT TOUR DU LỊCH TOURISM (11 BẢNG)"
+    banner_text = "SƠ ĐỒ QUAN HỆ THỰC THỂ RÚT GỌN (ERD) - HỆ THỐNG ĐẶT TOUR DU LỊCH TOURISM (12 BẢNG)"
     bb = draw.textbbox((0, 0), banner_text, font=font_banner)
     draw.text(((W - (bb[2] - bb[0])) / 2, 29), banner_text, font=font_banner, fill="#0f172a")
 
@@ -110,7 +110,7 @@ def generate_compact_erd():
         [("PK", "id", "BIGSERIAL")]
     )
     alert_a, _ = draw_table_box(
-        draw, x_left, 385, w_box, "tour_sale_alerts", "Bảng Cảnh báo thiếu khách (Flash Sale)",
+        draw, x_left, 385, w_box, "tour_sale_alerts", "Bảng Cảnh báo Sale / Hủy đơn / Hoàn tiền",
         [("PK", "id", "BIGSERIAL"), ("FK", "tour_id", "-> tours.id"), ("FK", "sender_id", "-> users.id")]
     )
     fav_a, _ = draw_table_box(
@@ -123,7 +123,7 @@ def generate_compact_erd():
     )
 
     tour_a, y_t_bot = draw_table_box(
-        draw, x_center, 150, w_box, "tours", "Bảng Chương trình tour (Bảng trung tâm)",
+        draw, x_center, 115, w_box, "tours", "Bảng Chương trình tour (Bảng trung tâm)",
         [
             ("PK", "id", "BIGSERIAL"),
             ("FK", "category_id", "-> categories.id"),
@@ -132,8 +132,15 @@ def generate_compact_erd():
         ],
     )
     user_a, _ = draw_table_box(
-        draw, x_center, 690, w_box, "users", "Bảng Tài khoản (KH / HDV / QTV)",
+        draw, x_center, 445, w_box, "users", "Bảng Tài khoản (KH / HDV / QTV)",
         [("PK", "id", "BIGSERIAL")],
+    )
+    pay_a, _ = draw_table_box(
+        draw, x_center, 645, w_box, "payment_transactions", "Bảng Giao dịch thanh toán (VNPay / Tiền mặt)",
+        [
+            ("PK", "id", "BIGSERIAL"),
+            ("FK", "booking_id", "-> bookings.id"),
+        ],
     )
 
     book_a, _ = draw_table_box(
@@ -186,18 +193,19 @@ def generate_compact_erd():
 
     # Center vertical relation
     gx = x_center + w_box // 2
-    draw.line([gx, y_t_bot, gx, 690], fill="#7c3aed", width=3)
-    draw.text((gx + 10, 505), "n (guide_id) -> 1 (users.id)", font=get_font(18, bold=True), fill="#7c3aed")
+    draw.line([gx, y_t_bot, gx, 445], fill="#7c3aed", width=3)
+    draw.text((gx + 10, 380), "n (guide_id) -> 1", font=get_font(18, bold=True), fill="#7c3aed")
 
     # Right Channel (x between 997 and 1085)
-    draw_orth_relation(draw, (book_a["tour_id"][0], book_a["tour_id"][2]), (tour_a["id"][1], tour_a["id"][2]), 1010, "n", "1", "#0f766e")
+    draw_orth_relation(draw, (pay_a["booking_id"][1], pay_a["booking_id"][2]), (book_a["id"][0], book_a["id"][2]), 1004, "n", "1", "#1d4ed8")
+    draw_orth_relation(draw, (book_a["tour_id"][0], book_a["tour_id"][2]), (tour_a["id"][1], tour_a["id"][2]), 1012, "n", "1", "#0f766e")
     draw_orth_relation(draw, (cons_a["tour_id"][0], cons_a["tour_id"][2]), (tour_a["id"][1], tour_a["id"][2]), 1020, "n", "1", "#0f766e")
-    draw_orth_relation(draw, (sess_a["current_tour_id"][0], sess_a["current_tour_id"][2]), (tour_a["id"][1], tour_a["id"][2]), 1030, "n", "1", "#0f766e")
+    draw_orth_relation(draw, (sess_a["current_tour_id"][0], sess_a["current_tour_id"][2]), (tour_a["id"][1], tour_a["id"][2]), 1028, "n", "1", "#0f766e")
 
-    draw_orth_relation(draw, (book_a["user_id"][0], book_a["user_id"][2]), (user_a["id"][1], user_a["id"][2]), 1040, "n", "1", "#b45309")
-    draw_orth_relation(draw, (book_a["assigned_guide_id"][0], book_a["assigned_guide_id"][2]), (user_a["id"][1], user_a["id"][2]), 1048, "n", "1", "#b45309")
-    draw_orth_relation(draw, (cons_a["user_id"][0], cons_a["user_id"][2]), (user_a["id"][1], user_a["id"][2]), 1055, "n", "1", "#b45309")
-    draw_orth_relation(draw, (cons_a["assigned_to_id"][0], cons_a["assigned_to_id"][2]), (user_a["id"][1], user_a["id"][2]), 1062, "n", "1", "#b45309")
+    draw_orth_relation(draw, (book_a["user_id"][0], book_a["user_id"][2]), (user_a["id"][1], user_a["id"][2]), 1038, "n", "1", "#b45309")
+    draw_orth_relation(draw, (book_a["assigned_guide_id"][0], book_a["assigned_guide_id"][2]), (user_a["id"][1], user_a["id"][2]), 1046, "n", "1", "#b45309")
+    draw_orth_relation(draw, (cons_a["user_id"][0], cons_a["user_id"][2]), (user_a["id"][1], user_a["id"][2]), 1054, "n", "1", "#b45309")
+    draw_orth_relation(draw, (cons_a["assigned_to_id"][0], cons_a["assigned_to_id"][2]), (user_a["id"][1], user_a["id"][2]), 1061, "n", "1", "#b45309")
     draw_orth_relation(draw, (sess_a["user_id"][0], sess_a["user_id"][2]), (user_a["id"][1], user_a["id"][2]), 1068, "n", "1", "#b45309")
     draw_orth_relation(draw, (sess_a["assigned_to_id"][0], sess_a["assigned_to_id"][2]), (user_a["id"][1], user_a["id"][2]), 1074, "n", "1", "#b45309")
     draw_orth_relation(draw, (msg_a["sender_user_id"][0], msg_a["sender_user_id"][2]), (user_a["id"][1], user_a["id"][2]), 1080, "n", "1", "#b45309")
@@ -205,14 +213,14 @@ def generate_compact_erd():
     draw_orth_relation(draw, (msg_a["session_id"][1], msg_a["session_id"][2]), (sess_a["id"][1], sess_a["id"][2]), 1534, "n", "1", "#1d4ed8")
 
     # Legend at bottom center
-    leg_x, leg_y = x_center - 15, 920
-    draw.rounded_rectangle([leg_x, leg_y, leg_x + 465, leg_y + 245], radius=14, fill="#f8fafc", outline="#475569", width=3)
-    draw.text((leg_x + 18, leg_y + 16), "CHÚ GIẢI KÝ HIỆU SƠ ĐỒ ERD:", font=get_font(19, bold=True), fill="#0f172a")
+    leg_x, leg_y = x_center - 15, 865
+    draw.rounded_rectangle([leg_x, leg_y, leg_x + 465, leg_y + 250], radius=14, fill="#f8fafc", outline="#475569", width=3)
+    draw.text((leg_x + 18, leg_y + 16), "CHÚ GIẢI KÝ HIỆU SƠ ĐỒ ERD (12 BẢNG):", font=get_font(19, bold=True), fill="#0f172a")
     draw.text((leg_x + 18, leg_y + 55), "• PK (Primary Key): Khóa chính định danh bảng", font=get_font(18, bold=True), fill="#92400e")
     draw.text((leg_x + 18, leg_y + 92), "• FK (Foreign Key): Khóa ngoại liên kết bảng", font=get_font(18, bold=True), fill="#3730a3")
     draw.text((leg_x + 18, leg_y + 129), "• 1 — n : Quan hệ Một - Nhiều giữa các bảng", font=get_font(18, bold=True), fill="#0f172a")
     draw.text((leg_x + 18, leg_y + 166), "• Ràng buộc duy nhất (Unique): cặp (user_id,", font=get_font(18, bold=True), fill="#0f172a")
-    draw.text((leg_x + 32, leg_y + 196), "tour_id) trên favorites & reviews; booking_code", font=get_font(18, bold=True), fill="#0f172a")
+    draw.text((leg_x + 32, leg_y + 196), "tour_id); mã booking_code và mã txn_ref", font=get_font(18, bold=True), fill="#0f172a")
 
     path = os.path.join(OUT_DIR, "Hinh_2_10_ERD_RutGon.png")
     img.save(path, "PNG", dpi=(300, 300))
@@ -220,15 +228,15 @@ def generate_compact_erd():
 
 
 def generate_full_erd():
-    """Hinh_2_11_ERD_DayDu.png - Hiển thị đầy đủ 11 bảng với chữ to đậm rõ nét"""
-    W, H = 1720, 2320
+    """Hinh_2_11_ERD_DayDu.png - Hiển thị đầy đủ 12 bảng với chữ to đậm rõ nét"""
+    W, H = 1720, 2360
     img = Image.new("RGB", (W, H), "#ffffff")
     draw = ImageDraw.Draw(img)
 
     draw.rectangle([12, 12, W - 12, H - 12], fill="#ffffff", outline="#0f172a", width=3)
     draw.rectangle([12, 12, W - 12, 74], fill="#e2e8f0", outline="#0f172a", width=3)
     font_banner = get_font(24, bold=True)
-    banner_text = "SƠ ĐỒ QUAN HỆ THỰC THỂ ĐẦY ĐỦ (FULL ERD) - CƠ SỞ DỮ LIỆU POSTGRESQL HỆ THỐNG TOURISM"
+    banner_text = "SƠ ĐỒ QUAN HỆ THỰC THỂ ĐẦY ĐỦ (FULL ERD - 12 BẢNG) - CƠ SỞ DỮ LIỆU POSTGRESQL HỆ THỐNG TOURISM"
     bb = draw.textbbox((0, 0), banner_text, font=font_banner)
     draw.text(((W - (bb[2] - bb[0])) / 2, 29), banner_text, font=font_banner, fill="#0f172a")
 
@@ -261,13 +269,16 @@ def generate_full_erd():
         row_h=row_h,
     )
     alert_a, y_end = draw_table_box(
-        draw, x_left, y_end + 35, w_box, "tour_sale_alerts", "Bảng Cảnh báo thiếu khách (Flash Sale)",
+        draw, x_left, y_end + 35, w_box, "tour_sale_alerts", "Bảng Cảnh báo Sale / Hủy đơn / Hoàn tiền",
         [
             ("PK", "id", "BIGSERIAL"),
             ("FK", "tour_id", "-> tours.id"),
             ("FK", "sender_id", "-> users.id"),
+            ("", "alert_type", "VARCHAR(30)"),
             ("", "title", "VARCHAR(255)"),
             ("", "message", "TEXT"),
+            ("", "booking_id", "INTEGER NULL"),
+            ("", "booking_code", "VARCHAR(50)"),
             ("", "target_participants", "INTEGER DEFAULT 20"),
             ("", "current_booked", "INTEGER DEFAULT 0"),
             ("", "shortage_count", "INTEGER DEFAULT 0"),
@@ -351,6 +362,29 @@ def generate_full_erd():
         row_h=row_h,
     )
 
+    pay_a, y_p_end = draw_table_box(
+        draw, x_center, y_u_end + 35, w_box, "payment_transactions", "Bảng Lịch sử giao dịch thanh toán (VNPay / Tiền mặt)",
+        [
+            ("PK", "id", "BIGSERIAL"),
+            ("FK", "booking_id", "-> bookings.id"),
+            ("", "provider", "VARCHAR(20)"),
+            ("", "txn_ref", "VARCHAR(64) UNIQUE"),
+            ("", "provider_txn_no", "VARCHAR(64)"),
+            ("", "bank_code", "VARCHAR(32)"),
+            ("", "card_type", "VARCHAR(32)"),
+            ("", "amount", "NUMERIC(14,0)"),
+            ("", "status", "VARCHAR(20)"),
+            ("", "response_code", "VARCHAR(16)"),
+            ("", "order_info", "VARCHAR(255)"),
+            ("", "payment_url", "TEXT"),
+            ("", "raw_response", "JSONB"),
+            ("", "paid_at", "TIMESTAMPTZ NULL"),
+            ("", "created_at", "TIMESTAMPTZ"),
+            ("", "updated_at", "TIMESTAMPTZ"),
+        ],
+        row_h=row_h,
+    )
+
     book_a, y_r_end = draw_table_box(
         draw, x_right, 95, w_box, "bookings", "Bảng Đơn đặt tour trực tuyến",
         [
@@ -370,13 +404,17 @@ def generate_full_erd():
             ("", "contact_email", "VARCHAR(254)"),
             ("", "special_request", "TEXT"),
             ("", "status", "VARCHAR(20)"),
+            ("", "payment_status", "VARCHAR(20)"),
+            ("", "payment_method", "VARCHAR(20)"),
+            ("", "paid_at", "TIMESTAMPTZ NULL"),
+            ("", "expires_at", "TIMESTAMPTZ NULL"),
             ("", "created_at", "TIMESTAMPTZ"),
             ("", "updated_at", "TIMESTAMPTZ"),
         ],
         row_h=row_h,
     )
     cons_a, y_r_end = draw_table_box(
-        draw, x_right, y_r_end + 35, w_box, "consultation_requests", "Bảng Yêu cầu tư vấn gọi lại",
+        draw, x_right, y_r_end + 30, w_box, "consultation_requests", "Bảng Yêu cầu tư vấn gọi lại",
         [
             ("PK", "id", "BIGSERIAL"),
             ("FK", "tour_id", "-> tours.id"),
@@ -394,7 +432,7 @@ def generate_full_erd():
         row_h=row_h,
     )
     sess_a, y_r_end = draw_table_box(
-        draw, x_right, y_r_end + 35, w_box, "chat_sessions", "Bảng Phiên trò chuyện trực tuyến",
+        draw, x_right, y_r_end + 30, w_box, "chat_sessions", "Bảng Phiên trò chuyện trực tuyến",
         [
             ("PK", "id", "BIGSERIAL"),
             ("", "session_id", "VARCHAR(64) UNIQUE"),
@@ -413,7 +451,7 @@ def generate_full_erd():
         row_h=row_h,
     )
     msg_a, y_r_end = draw_table_box(
-        draw, x_right, y_r_end + 35, w_box, "chat_messages", "Bảng Tin nhắn trò chuyện",
+        draw, x_right, y_r_end + 30, w_box, "chat_messages", "Bảng Tin nhắn trò chuyện",
         [
             ("PK", "id", "BIGSERIAL"),
             ("FK", "session_id", "-> chat_sessions.id"),
@@ -445,8 +483,9 @@ def generate_full_erd():
     draw.text((gx + 12, y_c_end + 32), "n (guide_id) -> 1 (users.id)", font=get_font(18, bold=True), fill="#7c3aed")
 
     # Right Channel (x between 1103 and 1200)
-    draw_orth_relation(draw, (book_a["tour_id"][0], book_a["tour_id"][2]), (tour_a["id"][1], tour_a["id"][2]), 1116, "n", "1", "#0f766e")
-    draw_orth_relation(draw, (cons_a["tour_id"][0], cons_a["tour_id"][2]), (tour_a["id"][1], tour_a["id"][2]), 1126, "n", "1", "#0f766e")
+    draw_orth_relation(draw, (pay_a["booking_id"][1], pay_a["booking_id"][2]), (book_a["id"][0], book_a["id"][2]), 1109, "n", "1", "#1d4ed8")
+    draw_orth_relation(draw, (book_a["tour_id"][0], book_a["tour_id"][2]), (tour_a["id"][1], tour_a["id"][2]), 1118, "n", "1", "#0f766e")
+    draw_orth_relation(draw, (cons_a["tour_id"][0], cons_a["tour_id"][2]), (tour_a["id"][1], tour_a["id"][2]), 1127, "n", "1", "#0f766e")
     draw_orth_relation(draw, (sess_a["current_tour_id"][0], sess_a["current_tour_id"][2]), (tour_a["id"][1], tour_a["id"][2]), 1136, "n", "1", "#0f766e")
 
     draw_orth_relation(draw, (book_a["user_id"][0], book_a["user_id"][2]), (user_a["id"][1], user_a["id"][2]), 1146, "n", "1", "#b45309")
@@ -459,15 +498,15 @@ def generate_full_erd():
 
     draw_orth_relation(draw, (msg_a["session_id"][1], msg_a["session_id"][2]), (sess_a["id"][1], sess_a["id"][2]), 1698, "n", "1", "#1d4ed8")
 
-    # Legend at bottom center
-    leg_x, leg_y = x_center, y_u_end + 55
-    draw.rounded_rectangle([leg_x, leg_y, leg_x + 485, leg_y + 245], radius=14, fill="#f8fafc", outline="#475569", width=3)
-    draw.text((leg_x + 18, leg_y + 16), "CHÚ GIẢI KÝ HIỆU SƠ ĐỒ ERD:", font=get_font(19, bold=True), fill="#0f172a")
+    # Legend at bottom left
+    leg_x, leg_y = x_left, y_end + 45
+    draw.rounded_rectangle([leg_x, leg_y, leg_x + 485, leg_y + 250], radius=14, fill="#f8fafc", outline="#475569", width=3)
+    draw.text((leg_x + 18, leg_y + 16), "CHÚ GIẢI KÝ HIỆU SƠ ĐỒ ERD (12 BẢNG):", font=get_font(19, bold=True), fill="#0f172a")
     draw.text((leg_x + 18, leg_y + 55), "• PK (Primary Key): Khóa chính định danh bảng", font=get_font(18, bold=True), fill="#92400e")
     draw.text((leg_x + 18, leg_y + 92), "• FK (Foreign Key): Khóa ngoại liên kết bảng", font=get_font(18, bold=True), fill="#3730a3")
     draw.text((leg_x + 18, leg_y + 129), "• 1 — n : Quan hệ Một - Nhiều giữa các bảng", font=get_font(18, bold=True), fill="#0f172a")
     draw.text((leg_x + 18, leg_y + 166), "• Ràng buộc duy nhất (Unique): cặp (user_id,", font=get_font(18, bold=True), fill="#0f172a")
-    draw.text((leg_x + 32, leg_y + 196), "tour_id) trên favorites & reviews; booking_code", font=get_font(18, bold=True), fill="#0f172a")
+    draw.text((leg_x + 32, leg_y + 196), "tour_id); mã booking_code và mã txn_ref", font=get_font(18, bold=True), fill="#0f172a")
 
     path = os.path.join(OUT_DIR, "Hinh_2_11_ERD_DayDu.png")
     img.save(path, "PNG", dpi=(300, 300))

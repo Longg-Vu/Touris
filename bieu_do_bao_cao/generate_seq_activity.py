@@ -162,8 +162,8 @@ def draw_lifeline_box(draw, cx, top_y, label, fill="#eff6ff", outline="#1d4ed8")
 
 
 def generate_activity_booking_vietqr():
-    """2.5.1. Biểu đồ hoạt động luồng Đặt tour và quét mã VietQR (Chữ to rõ nét)"""
-    W, H = 1380, 1420
+    """2.5.1. Biểu đồ hoạt động luồng Đặt tour và thanh toán qua cổng VNPay / Tiền mặt (Chữ to rõ nét)"""
+    W, H = 1380, 1440
     img = Image.new("RGB", (W, H), "#ffffff")
     draw = ImageDraw.Draw(img)
 
@@ -177,7 +177,7 @@ def generate_activity_booking_vietqr():
 
     font_header = get_font(26, bold=True)
     draw_centered_text(draw, (left_x + mid_x) // 2, top_y + header_h // 2, "Khách hàng", font_header)
-    draw_centered_text(draw, (mid_x + right_x) // 2, top_y + header_h // 2, "Hệ thống Tourism", font_header)
+    draw_centered_text(draw, (mid_x + right_x) // 2, top_y + header_h // 2, "Hệ thống Tourism & Cổng VNPay", font_header)
 
     c_kh = (left_x + mid_x) // 2       # 353
     c_sys = (mid_x + right_x) // 2     # 1027
@@ -192,10 +192,10 @@ def generate_activity_booking_vietqr():
     y_step5 = 650
     y_step6 = 780
     y_dec2 = 855
-    y_pay_branch = 1030
-    y_sys_confirm = 1030
-    y_sys_hold = 1190
-    y_end = 1330
+    y_pay_branch = 1035
+    y_sys_confirm = 1035
+    y_sys_hold = 1200
+    y_end = 1345
 
     draw_start_node(draw, c_kh, y_start)
     draw_action_box(draw, c_kh, y_step1, bw, bh, "Chọn ngày khởi hành, số lượng người lớn và trẻ em")
@@ -203,19 +203,19 @@ def generate_activity_booking_vietqr():
     draw_action_box(draw, c_kh, y_step3, bw, bh, "Nhập Họ tên, SĐT, Email, Yêu cầu đặc biệt & Gửi đơn")
     draw_diamond(draw, c_sys, y_dec1, 145, 52, "Dữ liệu hợp lệ?")
 
-    draw_action_box(draw, c_sys, y_step4, bw + 20, bh, "Tạo đơn (Chờ xác nhận), sinh mã BK... & gán Hướng dẫn viên")
+    draw_action_box(draw, c_sys, y_step4, bw + 20, bh, "Tạo đơn (Chờ xác nhận - Chưa TT), sinh mã BK... & gán HDV")
     draw_action_box(draw, c_sys, y_step5, bw + 20, bh, "Tạo tài khoản tự động (nếu email mới) & Gửi Email SMTP")
-    draw_action_box(draw, c_sys, y_step6, bw + 20, bh, "Sinh mã QR VietQR động chứa số tiền & nội dung đơn")
+    draw_action_box(draw, c_sys, y_step6, bw + 20, bh, "Mở bước chọn phương thức thanh toán & đặt hạn giữ chỗ")
 
-    draw_diamond(draw, c_kh, y_dec2, 155, 52, "Thanh toán ngay?")
+    draw_diamond(draw, c_kh, y_dec2, 160, 52, "Chọn phương thức?")
 
     c_kh_left = left_x + 170
     c_kh_right = mid_x - 170
-    draw_action_box(draw, c_kh_left, y_pay_branch, 305, 88, "Bấm Thanh toán sau (Giữ chỗ trong 24 giờ)", font_size=21)
-    draw_action_box(draw, c_kh_right, y_pay_branch, 305, 88, "Quét mã VietQR & Bấm Đã thanh toán", font_size=21)
+    draw_action_box(draw, c_kh_left, y_pay_branch, 305, 92, "Chọn Tiền mặt tại văn phòng (Giữ chỗ 24 giờ)", font_size=21)
+    draw_action_box(draw, c_kh_right, y_pay_branch, 305, 92, "Chọn Cổng VNPay & Thanh toán trực tuyến (15 phút)", font_size=21)
 
-    draw_action_box(draw, c_sys, y_sys_confirm, bw + 10, bh, "Ghi nhận thanh toán & Chuyển đơn sang Đã xác nhận")
-    draw_action_box(draw, c_sys, y_sys_hold, bw + 10, bh, "Giữ đơn Chờ xác nhận & Hiển thị mã tra cứu BK...")
+    draw_action_box(draw, c_sys, y_sys_confirm, bw + 15, bh + 6, "Đối chiếu chữ ký HMAC-SHA512, tự động duyệt đơn & lưu Paid")
+    draw_action_box(draw, c_sys, y_sys_hold, bw + 15, bh + 6, "Lưu trạng thái Chờ thu tiền mặt (24h) & hiển thị biên lai BK...")
 
     draw_end_node(draw, c_sys, y_end)
 
@@ -243,31 +243,33 @@ def generate_activity_booking_vietqr():
 
     draw_polyline_arrow(
         draw,
-        [(c_kh - 155, y_dec2), (c_kh_left, y_dec2), (c_kh_left, y_pay_branch - 44)],
-        label="[Thanh toán sau]",
+        [(c_kh - 160, y_dec2), (c_kh_left, y_dec2), (c_kh_left, y_pay_branch - 46)],
+        label="[Tiền mặt tại VP]",
         label_pos=(c_kh_left - 5, y_dec2 - 30),
     )
     draw_polyline_arrow(
         draw,
-        [(c_kh + 155, y_dec2), (c_kh_right, y_dec2), (c_kh_right, y_pay_branch - 44)],
-        label="[Thanh toán ngay]",
-        label_pos=(c_kh_right + 5, y_dec2 - 30),
+        [(c_kh + 160, y_dec2), (c_kh_right, y_dec2), (c_kh_right, y_pay_branch - 46)],
+        label="[Thanh toán VNPay]",
+        label_pos=(c_kh_right + 10, y_dec2 - 30),
     )
 
-    draw_arrow(draw, c_kh_right + 305 // 2, y_pay_branch, c_sys - (bw + 10) // 2, y_sys_confirm)
+    draw_arrow(draw, c_kh_right + 305 // 2, y_pay_branch, c_sys - (bw + 15) // 2, y_sys_confirm)
     draw_polyline_arrow(
         draw,
-        [(c_kh_left, y_pay_branch + 44), (c_kh_left, y_sys_hold), (c_sys - (bw + 10) // 2, y_sys_hold)],
+        [(c_kh_left, y_pay_branch + 46), (c_kh_left, y_sys_hold), (c_sys - (bw + 15) // 2, y_sys_hold)],
     )
 
     draw_polyline_arrow(
         draw,
-        [(c_sys + (bw + 10) // 2, y_sys_confirm), (right_x - 32, y_sys_confirm), (right_x - 32, y_end), (c_sys + 22, y_end)],
+        [(c_sys + (bw + 15) // 2, y_sys_confirm), (right_x - 30, y_sys_confirm), (right_x - 30, y_end), (c_sys + 22, y_end)],
     )
-    draw_arrow(draw, c_sys, y_sys_hold + bh // 2, c_sys, y_end - 22)
+    draw_arrow(draw, c_sys, y_sys_hold + (bh + 6) // 2, c_sys, y_end - 22)
 
     path = os.path.join(OUT_DIR, "Hinh_2_5_Activity_DatTour_VietQR.png")
     img.save(path, "PNG", dpi=(300, 300))
+    path_vnpay = os.path.join(OUT_DIR, "Hinh_2_5_Activity_DatTour_VNPay.png")
+    img.save(path_vnpay, "PNG", dpi=(300, 300))
     return path
 
 
@@ -490,8 +492,8 @@ def generate_activity_admin_booking():
     draw_action_box(draw, c_hdv, y_hdv_receive, bw, bh, "Nhận đơn đặt tour mới trong danh sách công việc")
 
     draw_diamond(draw, c_adm, y_dec_action, 155, 52, "Xác nhận hay Hủy?")
-    draw_action_box(draw, c_sys, y_sys_cancel, bw, bh, "Cập nhật trạng thái Đã hủy & loại khỏi sĩ số đoàn")
-    draw_action_box(draw, c_sys, y_sys_confirm, bw, bh, "Cập nhật trạng thái Đã xác nhận (confirmed)")
+    draw_action_box(draw, c_sys, y_sys_cancel, bw, bh, "Cập nhật Đã hủy / Xác nhận Đã hoàn tiền (nếu đã TT)")
+    draw_action_box(draw, c_sys, y_sys_confirm, bw, bh, "Duyệt thu tiền mặt & Cập nhật Đã xác nhận (confirmed)")
     draw_action_box(draw, c_hdv, y_hdv_lead, bw, bh, "Kiểm tra danh sách đoàn (Manifest) & tổ chức dẫn tour")
 
     draw_action_box(draw, c_adm, y_adm_complete, bw, bh, "Bấm Hoàn thành đơn sau khi kết thúc chuyến đi")

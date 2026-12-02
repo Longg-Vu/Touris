@@ -114,6 +114,119 @@ function ReassignModal({ booking, guides, onClose, onReassign, loading }) {
   );
 }
 
+/* ─── Modal Huỷ đơn kèm Lý do (Admin / HDV) ───────────── */
+const ADMIN_CANCEL_PRESETS = [
+  'Khách hàng gọi điện yêu cầu huỷ đơn',
+  'Khách đặt nhầm ngày / muốn đổi lịch khởi hành',
+  'Đoàn không đủ số lượng tối thiểu để khởi hành',
+  'Lý do thời tiết / bất khả kháng',
+  'Khác',
+];
+
+function CancelBookingModal({ booking, onClose, onConfirmCancel, loading }) {
+  const [preset, setPreset] = useState(ADMIN_CANCEL_PRESETS[0]);
+  const [customReason, setCustomReason] = useState('');
+
+  if (!booking) return null;
+  const isPaid = booking.payment_status === 'paid';
+  const finalReason = preset === 'Khác' ? customReason.trim() : preset;
+
+  return (
+    <div className="abm-modal-overlay" onClick={() => { if (!loading) onClose(); }}>
+      <div className="abm-modal" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+        <button className="abm-modal-close" onClick={onClose} disabled={loading}>✕</button>
+
+        <div className="abm-modal-header">
+          <h2>❌ Huỷ đơn #{booking.id} {booking.booking_code ? `(${booking.booking_code})` : ''}</h2>
+        </div>
+
+        <div className="abm-modal-body" style={{ padding: '1rem 1.5rem' }}>
+          <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: '10px 12px', marginBottom: 12, fontSize: 13 }}>
+            <div style={{ fontWeight: 700, color: '#0f172a' }}>{booking.tour_title}</div>
+            <div style={{ color: '#475569', marginTop: 3 }}>
+              Khách: <strong>{booking.contact_name}</strong> ({booking.contact_phone}) · Ngày đi: <strong>{new Date(booking.travel_date).toLocaleDateString('vi-VN')}</strong>
+            </div>
+          </div>
+
+          <div style={{
+            padding: '9px 12px',
+            borderRadius: 8,
+            fontSize: 12.5,
+            marginBottom: 12,
+            background: isPaid ? '#f3e8ff' : '#eff6ff',
+            border: `1px solid ${isPaid ? '#d8b4fe' : '#bfdbfe'}`,
+            color: isPaid ? '#5b21b6' : '#1e40af',
+          }}>
+            {isPaid
+              ? `💸 Đơn này ĐÃ THANH TOÁN (${Number(booking.total_price).toLocaleString('vi-VN')} ₫). Khi huỷ, hệ thống sẽ tự chuyển sang trạng thái "Chờ hoàn tiền" để đối soát.`
+              : 'ℹ️ Đơn này CHƯA thanh toán. Khi huỷ sẽ tự nhả chỗ trống và không phát sinh hoàn tiền.'}
+          </div>
+
+          <label style={{ fontSize: 12.5, fontWeight: 700, color: '#334155', display: 'block', marginBottom: 6 }}>
+            Lý do huỷ đơn *
+          </label>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+            {ADMIN_CANCEL_PRESETS.map((opt) => (
+              <label
+                key={opt}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 8,
+                  padding: '7px 10px',
+                  borderRadius: 8,
+                  border: `1.5px solid ${preset === opt ? '#ef4444' : '#e2e8f0'}`,
+                  background: preset === opt ? '#fef2f2' : '#f8fafc',
+                  fontSize: 13,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="radio"
+                  name="admin_cancel_reason"
+                  checked={preset === opt}
+                  onChange={() => setPreset(opt)}
+                />
+                <span>{opt}</span>
+              </label>
+            ))}
+          </div>
+
+          {preset === 'Khác' && (
+            <textarea
+              rows={3}
+              maxLength={300}
+              placeholder="Nhập lý do huỷ cụ thể (tối đa 300 ký tự)..."
+              value={customReason}
+              onChange={(e) => setCustomReason(e.target.value)}
+              style={{
+                width: '100%',
+                boxSizing: 'border-box',
+                padding: '8px 10px',
+                borderRadius: 8,
+                border: '1.5px solid #cbd5e1',
+                fontSize: 13,
+                fontFamily: 'inherit',
+              }}
+            />
+          )}
+        </div>
+
+        <div className="abm-modal-actions">
+          <button
+            className="abm-btn abm-btn-cancel"
+            onClick={() => onConfirmCancel(booking.id, finalReason)}
+            disabled={loading || (preset === 'Khác' && !customReason.trim())}
+          >
+            {loading ? '...' : '❌ Xác nhận huỷ đơn'}
+          </button>
+          <button className="abm-btn abm-btn-close" onClick={onClose} disabled={loading}>Đóng</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /* ─── Modal Xem chi tiết đơn ──────────────────────────── */
 function BookingDetailModal({ booking, onClose, onConfirm, onComplete, onCancel, onMarkRefunded, onOpenReassign, actionLoading, isAdmin }) {
   if (!booking) return null;
@@ -235,6 +348,24 @@ function BookingDetailModal({ booking, onClose, onConfirm, onComplete, onCancel,
                 <p>{booking.special_request}</p>
               </div>
             )}
+            {booking.status === 'cancelled' && booking.cancel_reason && (
+              <div style={{
+                marginTop: 10,
+                padding: '9px 12px',
+                borderRadius: 8,
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                color: '#991b1b',
+                fontSize: 13,
+              }}>
+                <strong>❌ Lý do huỷ đơn:</strong> {booking.cancel_reason}
+                {booking.cancelled_at && (
+                  <div style={{ fontSize: 11.5, color: '#b91c1c', marginTop: 3 }}>
+                    Huỷ lúc: {new Date(booking.cancelled_at).toLocaleString('vi-VN')}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Giá tiền & Giao dịch thanh toán */}
@@ -336,7 +467,7 @@ function BookingDetailModal({ booking, onClose, onConfirm, onComplete, onCancel,
           {canCancel && (
             <button
               className="abm-btn abm-btn-cancel"
-              onClick={() => onCancel(booking.id)}
+              onClick={() => { onClose(); onCancel(booking); }}
               disabled={actionLoading}
             >
               {actionLoading ? '...' : '❌ Huỷ đơn'}
@@ -364,6 +495,7 @@ function AdminBookingsPage() {
   const [guideFilter, setGuideFilter]             = useState('');   // chỉ Admin dùng
   const [selected, setSelected]                   = useState(null); // modal chi tiết
   const [reassignTarget, setReassignTarget]       = useState(null); // modal reassign
+  const [cancelTarget, setCancelTarget]           = useState(null); // modal nhập lý do huỷ
   const [actionLoading, setActionLoading]         = useState(false);
   const [toast, setToast]                         = useState('');
   const [guides, setGuides]                       = useState([]);   // danh sách HDV
@@ -506,8 +638,23 @@ function AdminBookingsPage() {
 
   const handleConfirm      = (id) => handleAction(id, adminBookingAPI.confirm,      '✅ Đã xác nhận thu tiền & duyệt đơn!');
   const handleComplete     = (id) => handleAction(id, adminBookingAPI.complete,     '🏁 Tour đã hoàn thành!');
-  const handleCancel       = (id) => handleAction(id, adminBookingAPI.cancel,       '❌ Đã huỷ đơn!');
   const handleMarkRefunded = (id) => handleAction(id, adminBookingAPI.markRefunded, '💸 Đã đánh dấu hoàn tiền & gửi email cho khách!');
+
+  const handleConfirmCancelWithReason = async (id, reason) => {
+    setActionLoading(true);
+    try {
+      await adminBookingAPI.cancel(id, { reason });
+      showToast('❌ Đã huỷ đơn và gửi thông báo cho khách!');
+      setCancelTarget(null);
+      setSelected(null);
+      fetchBookings();
+      fetchStatusCounts();
+    } catch (err) {
+      showToast(err.response?.data?.detail || 'Huỷ đơn thất bại. Vui lòng thử lại.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
 
   const handleReassign = async (bookingId, guideId) => {
     setActionLoading(true);
@@ -789,9 +936,26 @@ function AdminBookingsPage() {
                         })()}
                       </td>
                       <td>
-                        <span className={`abm-status-badge abm-status-${b.status}`}>
-                          {STATUS_LABEL[b.status]}
-                        </span>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                          <span className={`abm-status-badge abm-status-${b.status}`}>
+                            {STATUS_LABEL[b.status]}
+                          </span>
+                          {b.status === 'cancelled' && b.cancel_reason && (
+                            <span
+                              title={b.cancel_reason}
+                              style={{
+                                fontSize: '0.68rem',
+                                color: '#991b1b',
+                                maxWidth: 140,
+                                whiteSpace: 'nowrap',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                              }}
+                            >
+                              {b.cancel_reason}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         <div className="abm-actions-cell">
@@ -834,11 +998,11 @@ function AdminBookingsPage() {
                               🏁
                             </button>
                           )}
-                          {/* Huỷ nhanh */}
+                          {/* Huỷ nhanh (mở modal chọn lý do) */}
                           {b.status !== 'cancelled' && b.status !== 'completed' && (
                             <button
                               className="abm-action-btn abm-action-cancel"
-                              onClick={() => handleCancel(b.id)}
+                              onClick={() => setCancelTarget(b)}
                               title="Huỷ đơn"
                             >
                               ❌
@@ -950,11 +1114,19 @@ function AdminBookingsPage() {
         onClose={() => setSelected(null)}
         onConfirm={handleConfirm}
         onComplete={handleComplete}
-        onCancel={handleCancel}
+        onCancel={(b) => setCancelTarget(b)}
         onMarkRefunded={handleMarkRefunded}
         onOpenReassign={(b) => setReassignTarget(b)}
         actionLoading={actionLoading}
         isAdmin={isAdmin}
+      />
+
+      {/* ── Modal Huỷ đơn kèm lý do ───────────────────── */}
+      <CancelBookingModal
+        booking={cancelTarget}
+        onClose={() => setCancelTarget(null)}
+        onConfirmCancel={handleConfirmCancelWithReason}
+        loading={actionLoading}
       />
 
       {/* ── Modal Chuyển HDV ──────────────────────────── */}

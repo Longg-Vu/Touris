@@ -88,6 +88,8 @@ def send_booking_status_email(booking, action_type, refund_note='', payment_note
             badge_color = "#ef4444"
             status_title = "❌ ĐƠN ĐẶT TOUR ĐÃ ĐƯỢC HUỶ"
             intro = f"Đơn đặt tour <strong>{booking.tour.name}</strong> (mã <strong>{code_str}</strong>, ngày đi <strong>{travel_str}</strong>) đã được huỷ trên hệ thống."
+            if getattr(booking, 'cancel_reason', ''):
+                intro += f"<br/><br/>📝 <strong>Lý do huỷ:</strong> {booking.cancel_reason}"
             if refund_note:
                 intro += f"<br/><br/>💰 <strong>Thông tin hoàn tiền:</strong> {refund_note}"
 
@@ -142,6 +144,8 @@ def notify_staff_booking_cancelled(booking, was_paid):
     current_booked = avail['booked']
     shortage = avail['remaining']
 
+    reason_line = f"Lý do huỷ: {booking.cancel_reason}\n" if getattr(booking, 'cancel_reason', '') else ""
+
     # Xác định mô tả thanh toán rõ ràng (VNPay / Tiền mặt đã thu / Chưa thanh toán)
     if was_paid:
         paid_txn = booking.transactions.filter(
@@ -161,6 +165,7 @@ def notify_staff_booking_cancelled(booking, was_paid):
         message = (
             f"Khách {booking.contact_name} ({booking.contact_phone}) vừa huỷ đơn {code_str} "
             f"({guests_cancelled} khách, đợt khởi hành {travel_str}).\n"
+            f"{reason_line}"
             f"Đơn ĐÃ THANH TOÁN qua {pay_label} — cần Admin kiểm tra và hoàn tiền 100% ({price_fmt}).\n"
             f"Tiến độ đợt {travel_str} hiện còn {current_booked}/{target} khách (trống {shortage} chỗ)."
         )
@@ -175,6 +180,7 @@ def notify_staff_booking_cancelled(booking, was_paid):
         message = (
             f"Khách {booking.contact_name} ({booking.contact_phone}) vừa huỷ đơn {code_str} "
             f"({guests_cancelled} khách, đợt khởi hành {travel_str}).\n"
+            f"{reason_line}"
             f"Đơn ở trạng thái {method_note} — không cần hoàn tiền, hệ thống đã tự nhả lại {guests_cancelled} chỗ trống.\n"
             f"Tiến độ đợt {travel_str} hiện còn {current_booked}/{target} khách (trống {shortage} chỗ)."
         )
@@ -308,10 +314,15 @@ class BookingViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=['post'], url_path='cancel')
     def cancel(self, request, pk=None):
         """
-        POST /api/bookings/bookings/{id}/cancel/ – Huỷ booking (Yêu cầu đã đăng nhập đúng tài khoản chủ đơn).
-        Áp dụng chính sách:
-        - Chỉ được huỷ trực tuyến trước giờ khởi hành ít nhất 24 giờ.
-        - Nếu đơn đã thanh toán (confirmed), tự động ghi nhận yêu cầu hoàn tiền 100%.
+        POST /api/bookings/bookings/{id}/cancel/ – Huỷ booking (chủ đơn đã đăng nhập).
+        Body (tuỳ chọn): { "reason": "Đặt nhầm ngày khởi hành..." }
+
+        Chính sách huỷ 3 tầng chuẩn thực tế:
+        1. Đơn CHƯA thanh toán: Tự do huỷ bất cứ lúc nào trước giờ khởi hành để nhả chỗ ngay.
+        2. Đơn ĐÃ thanh toán — Luật chính: Miễn phí huỷ & hoàn tiền 100% trước giờ khởi hành >= 24 giờ.
+        3. Đơn ĐÃ thanh toán — Ngoại lệ ân hạn đặt nhầm (30 phút):
+           Dù còn dưới 24h trước giờ đi, nếu vừa đặt trong vòng 30 phút (và vẫn còn >= 2 giờ trước giờ xuất phát)
+           thì vẫn cho huỷ miễn phí & hoàn tiền 100% để khách sửa sai khi đặt nhầm ngày/nhầm số người.
         """
         import re
         from datetime import time as dt_time
@@ -324,9 +335,12 @@ class BookingViewSet(viewsets.ModelViewSet):
         if booking.status == Booking.STATUS_COMPLETED:
             return Response({'detail': 'Không thể huỷ chuyến đi đã hoàn thành.'}, status=400)
 
-        # Kiểm tra hạn huỷ trước 24 giờ so với giờ khởi hành của tour
+        was_paid = (booking.payment_status == Booking.PAYMENT_PAID)
+        used_grace_period = False
+        now_local = timezone.localtime()
+
+        # Kiểm tra thời điểm khởi hành và chính sách 3 tầng
         if booking.travel_date:
-            now_local = timezone.localtime()
             dep_hour, dep_min = 8, 0
             tour = booking.tour
             if tour and isinstance(getattr(tour, 'itinerary', None), list) and len(tour.itinerary) > 0:
@@ -345,39 +359,56 @@ class BookingViewSet(viewsets.ModelViewSet):
                     status=400
                 )
 
-            if (dep_aware - now_local) < timedelta(hours=24):
-                return Response(
-                    {
-                        'detail': (
-                            f'Theo chính sách hoàn huỷ, quý khách chỉ có thể huỷ trực tuyến trước giờ khởi hành ({dep_hour:02d}:{dep_min:02d} ngày {booking.travel_date.strftime("%d/%m/%Y")}) '
-                            f'ít nhất 24 giờ. Vui lòng liên hệ Hotline 1900 6868 để được hỗ trợ trực tiếp.'
-                        )
-                    },
-                    status=400
-                )
+            # Luật chặn dưới 24h CHỈ áp dụng cho đơn ĐÃ THANH TOÁN (có ngoại lệ ân hạn 30 phút sau khi đặt)
+            if was_paid and (dep_aware - now_local) < timedelta(hours=24):
+                booked_ref_time = timezone.localtime(booking.paid_at or booking.created_at)
+                within_grace = (now_local - booked_ref_time) <= timedelta(minutes=30)
+                before_cutoff = (dep_aware - now_local) >= timedelta(hours=2)
 
-        was_paid = (booking.payment_status == Booking.PAYMENT_PAID)
+                if within_grace and before_cutoff:
+                    used_grace_period = True
+                else:
+                    return Response(
+                        {
+                            'detail': (
+                                f'Đơn đã thanh toán chỉ có thể huỷ trực tuyến trước giờ khởi hành ({dep_hour:02d}:{dep_min:02d} ngày {booking.travel_date.strftime("%d/%m/%Y")}) '
+                                f'ít nhất 24 giờ (hoặc trong vòng 30 phút ân hạn ngay sau khi đặt, trước giờ xuất phát tối thiểu 2 giờ). '
+                                f'Vui lòng liên hệ Hotline 1900 6868 để được hỗ trợ trực tiếp.'
+                            )
+                        },
+                        status=400
+                    )
+
+        reason = str(request.data.get('reason') or '').strip()[:300]
         refund_note = ''
-        update_fields = ['status', 'expires_at', 'updated_at']
+        update_fields = ['status', 'expires_at', 'cancel_reason', 'cancelled_at', 'updated_at']
 
         if was_paid:
             price_fmt = f"{int(booking.total_price):,} ₫".replace(',', '.')
-            refund_note = f"Hoàn tiền 100% ({price_fmt}) do huỷ đơn trước hạn 24h. Quản trị viên sẽ liên hệ hoàn tiền trong 1–3 ngày làm việc."
+            policy_label = (
+                "huỷ trong thời gian ân hạn 30 phút sau khi đặt"
+                if used_grace_period
+                else "huỷ đơn trước hạn 24 giờ"
+            )
+            refund_note = f"Hoàn tiền 100% ({price_fmt}) do {policy_label}. Quản trị viên sẽ liên hệ hoàn tiền trong 1–3 ngày làm việc."
             booking.payment_status = Booking.PAYMENT_REFUND_PENDING
             update_fields.append('payment_status')
         elif booking.payment_status == Booking.PAYMENT_PENDING:
-            # Nếu khách chọn trả tiền mặt (hoặc đang khởi tạo VNPay) nhưng CHƯA đóng tiền -> trả về unpaid, đóng giao dịch initiated
+            # Nếu khách chọn trả tiền mặt (hoặc đang khởi tạo VNPay) nhưng CHƯA đóng tiền -> trả về unpaid
             booking.payment_status = Booking.PAYMENT_UNPAID
             update_fields.append('payment_status')
 
+        now = timezone.now()
         booking.status = Booking.STATUS_CANCELLED
         booking.expires_at = None
+        booking.cancel_reason = reason
+        booking.cancelled_at = now
         booking.save(update_fields=update_fields)
 
         # Đóng mọi giao dịch đang chờ (chưa thu tiền) sang trạng thái Khách huỷ
         booking.transactions.filter(status=PaymentTransaction.STATUS_INITIATED).update(
             status=PaymentTransaction.STATUS_CANCELLED,
-            updated_at=timezone.now(),
+            updated_at=now,
         )
 
         send_booking_status_email(booking, 'cancelled', refund_note=refund_note)
@@ -619,24 +650,41 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
 
     @action(detail=True, methods=['post'], url_path='cancel')
     def cancel(self, request, pk=None):
-        """POST /api/bookings/admin/bookings/{id}/cancel/ – Huỷ đơn bởi Admin/HDV."""
+        """POST /api/bookings/admin/bookings/{id}/cancel/ – Huỷ đơn bởi Admin/HDV (kèm lý do huỷ & đồng bộ giao dịch)."""
         booking = self.get_object()
 
         if booking.status in [Booking.STATUS_CANCELLED, Booking.STATUS_COMPLETED]:
             return Response({'detail': 'Không thể huỷ đơn đã hoàn thành hoặc đã huỷ.'}, status=400)
 
-        was_paid = (booking.payment_status == Booking.PAYMENT_PAID or booking.status == Booking.STATUS_CONFIRMED)
+        was_paid = (booking.payment_status == Booking.PAYMENT_PAID)
+        reason = str(request.data.get('reason') or '').strip()[:300]
+        if not reason:
+            actor_label = 'Quản trị viên' if request.user.is_superuser else 'Hướng dẫn viên'
+            reason = f'Huỷ bởi {actor_label}'
+
         refund_note = ''
-        update_fields = ['status', 'expires_at', 'updated_at']
+        update_fields = ['status', 'expires_at', 'cancel_reason', 'cancelled_at', 'updated_at']
         if was_paid:
             price_fmt = f"{int(booking.total_price):,} ₫".replace(',', '.')
             refund_note = f"Hoàn tiền 100% ({price_fmt}) theo xác nhận từ Quản trị viên."
             booking.payment_status = Booking.PAYMENT_REFUND_PENDING
             update_fields.append('payment_status')
+        elif booking.payment_status == Booking.PAYMENT_PENDING:
+            booking.payment_status = Booking.PAYMENT_UNPAID
+            update_fields.append('payment_status')
 
+        now = timezone.now()
         booking.status = Booking.STATUS_CANCELLED
         booking.expires_at = None
+        booking.cancel_reason = reason
+        booking.cancelled_at = now
         booking.save(update_fields=update_fields)
+
+        booking.transactions.filter(status=PaymentTransaction.STATUS_INITIATED).update(
+            status=PaymentTransaction.STATUS_CANCELLED,
+            updated_at=now,
+        )
+
         send_booking_status_email(booking, 'cancelled', refund_note=refund_note)
         return Response(AdminBookingSerializer(booking).data)
 

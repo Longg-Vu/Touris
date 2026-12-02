@@ -139,6 +139,17 @@ class Booking(models.Model):
         blank=True,
         verbose_name='Hạn giữ chỗ',
     )
+    cancel_reason = models.CharField(
+        max_length=300,
+        blank=True,
+        default='',
+        verbose_name='Lý do huỷ đơn',
+    )
+    cancelled_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        verbose_name='Thời điểm huỷ',
+    )
 
     # ── Timestamps ──────────────────────────────────────────
     created_at = models.DateTimeField(auto_now_add=True, verbose_name='Ngày tạo')

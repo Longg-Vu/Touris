@@ -103,7 +103,7 @@ export const adminBookingAPI = {
   getById: (id) => api.get(`/bookings/admin/bookings/${id}/`),
   confirm: (id) => api.post(`/bookings/admin/bookings/${id}/confirm/`),
   complete: (id) => api.post(`/bookings/admin/bookings/${id}/complete/`),
-  cancel: (id) => api.post(`/bookings/admin/bookings/${id}/cancel/`),
+  cancel: (id, data = {}) => api.post(`/bookings/admin/bookings/${id}/cancel/`, data),
   markRefunded: (id) => api.post(`/bookings/admin/bookings/${id}/mark-refunded/`),
   reassign: (id, guideId) => api.post(`/bookings/admin/bookings/${id}/reassign/`, { guide_id: guideId }),
 };

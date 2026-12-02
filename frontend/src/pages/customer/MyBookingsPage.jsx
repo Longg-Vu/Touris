@@ -39,6 +39,20 @@ export default function MyBookingsPage() {
   // Thanh toán lại qua cổng VNPay cho đơn chưa thanh toán
   const [payingBookingId, setPayingBookingId] = useState(null);
 
+  // Modal xác nhận huỷ & chọn lý do huỷ đơn
+  const [cancelTarget, setCancelTarget]       = useState(null);
+  const [cancelPreset, setCancelPreset]       = useState('');
+  const [cancelCustom, setCancelCustom]       = useState('');
+  const [cancelModalErr, setCancelModalErr]   = useState('');
+
+  const CANCEL_PRESETS = [
+    'Đặt nhầm ngày khởi hành / muốn đổi ngày khác',
+    'Đặt nhầm số lượng người lớn / trẻ em',
+    'Thay đổi kế hoạch cá nhân / bận đột xuất',
+    'Muốn đổi sang tuyến tour khác',
+    'Khác',
+  ];
+
   useEffect(() => {
     try {
       localStorage.removeItem('guest_bookings');
@@ -90,33 +104,41 @@ export default function MyBookingsPage() {
     }
   };
 
-  // Huỷ booking (Hỗ trợ cả khách đã đăng nhập & khách vãng lai, áp dụng chính sách trước 24h)
-  const handleCancel = async (booking) => {
-    const id = booking.id;
-    const isPaid = booking.status === 'confirmed';
-    const confirmMsg = isPaid
-      ? `Đơn #${id} đã được thanh toán (${fmt(booking.total_price)}).\nNếu huỷ trước giờ khởi hành ít nhất 24h, bạn sẽ được ghi nhận hoàn tiền 100%.\n\nBạn có chắc chắn muốn huỷ đơn này không?`
-      : `Bạn có chắc chắn muốn huỷ đơn đặt tour #${id} không?`;
-    if (!window.confirm(confirmMsg)) return;
+  // Mở modal chọn lý do huỷ booking
+  const openCancelModal = (booking) => {
+    setCancelTarget(booking);
+    setCancelPreset(CANCEL_PRESETS[0]);
+    setCancelCustom('');
+    setCancelModalErr('');
+  };
 
+  // Xác nhận huỷ booking (kèm lý do huỷ, áp dụng chính sách 3 tầng)
+  const handleConfirmCancel = async () => {
+    if (!cancelTarget) return;
+    const finalReason = cancelPreset === 'Khác' ? cancelCustom.trim() : cancelPreset;
+    if (!finalReason) {
+      setCancelModalErr('Vui lòng chọn hoặc nhập lý do huỷ đơn.');
+      return;
+    }
+
+    const id = cancelTarget.id;
+    const isPaid = cancelTarget.payment_status === 'paid';
     setCancelId(id);
+    setCancelModalErr('');
     try {
       const res = await bookingAPI.cancel(id, {
-        booking_code: booking.booking_code || '',
-        contact_phone: booking.contact_phone || '',
+        booking_code: cancelTarget.booking_code || '',
+        contact_phone: cancelTarget.contact_phone || '',
+        reason: finalReason,
       });
       setBookings(prev => prev.map(b => b.id === id ? res.data : b));
-      // Cập nhật cả localStorage nếu là khách vãng lai
-      try {
-        const local = JSON.parse(localStorage.getItem('guest_bookings') || '[]');
-        localStorage.setItem('guest_bookings', JSON.stringify(local.map(b => b.id === id ? res.data : b)));
-      } catch {}
+      setCancelTarget(null);
       if (isPaid) {
-        alert('✅ Đã huỷ đơn thành công! Hệ thống đã ghi nhận yêu cầu hoàn tiền 100% và gửi email xác nhận cho bạn.');
+        alert('✅ Đã huỷ đơn thành công! Hệ thống đã ghi nhận yêu cầu hoàn tiền 100% và gửi thông báo cho Quản trị viên & Email của bạn.');
       }
     } catch (err) {
       const detail = err.response?.data?.detail || 'Huỷ đơn thất bại. Vui lòng thử lại.';
-      alert(`⚠️ ${detail}`);
+      setCancelModalErr(detail);
     } finally {
       setCancelId(null);
     }
@@ -365,6 +387,20 @@ export default function MyBookingsPage() {
                           💬 <em>{booking.special_request}</em>
                         </div>
                       )}
+
+                      {booking.status === 'cancelled' && booking.cancel_reason && (
+                        <div style={{
+                          marginTop: 8,
+                          padding: '7px 10px',
+                          borderRadius: 8,
+                          background: '#fef2f2',
+                          border: '1px solid #fecaca',
+                          color: '#991b1b',
+                          fontSize: 12.5,
+                        }}>
+                          ❌ <strong>Lý do huỷ:</strong> {booking.cancel_reason}
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -408,7 +444,7 @@ export default function MyBookingsPage() {
                     {(booking.status === 'pending' || booking.status === 'confirmed') && (
                       <button
                         className="mb-btn-cancel"
-                        onClick={() => handleCancel(booking)}
+                        onClick={() => openCancelModal(booking)}
                         disabled={cancelId === booking.id}
                       >
                         {cancelId === booking.id ? 'Đang huỷ…' : 'Huỷ booking'}
@@ -431,6 +467,192 @@ export default function MyBookingsPage() {
           </>
         )}
       </div>
+
+      {/* ── Modal chọn lý do huỷ đơn ── */}
+      {cancelTarget && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.6)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            zIndex: 9999,
+            padding: 16,
+          }}
+          onClick={() => { if (!cancelId) setCancelTarget(null); }}
+        >
+          <div
+            style={{
+              background: '#ffffff',
+              borderRadius: 16,
+              maxWidth: 490,
+              width: '100%',
+              padding: 24,
+              boxShadow: '0 20px 35px rgba(15, 23, 42, 0.22)',
+              position: 'relative',
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              disabled={Boolean(cancelId)}
+              onClick={() => setCancelTarget(null)}
+              style={{
+                position: 'absolute',
+                top: 14,
+                right: 14,
+                background: 'none',
+                border: 'none',
+                fontSize: 20,
+                cursor: 'pointer',
+                color: '#64748b',
+              }}
+            >
+              ✕
+            </button>
+
+            <h3 style={{ margin: '0 0 6px', fontSize: 18, color: '#0f172a' }}>
+              ❌ Xác nhận huỷ đơn #{cancelTarget.id} {cancelTarget.booking_code ? `(${cancelTarget.booking_code})` : ''}
+            </h3>
+            <p style={{ margin: '0 0 14px', fontSize: 13, color: '#64748b' }}>
+              {cancelTarget.tour_title} · Ngày đi: <strong>{cancelTarget.travel_date}</strong>
+            </p>
+
+            {/* Chính sách áp dụng cho đúng đơn này */}
+            <div style={{
+              padding: '10px 12px',
+              borderRadius: 10,
+              fontSize: 12.5,
+              lineHeight: 1.55,
+              marginBottom: 14,
+              background: cancelTarget.payment_status === 'paid' ? '#f3e8ff' : '#eff6ff',
+              border: `1px solid ${cancelTarget.payment_status === 'paid' ? '#d8b4fe' : '#bfdbfe'}`,
+              color: cancelTarget.payment_status === 'paid' ? '#5b21b6' : '#1e40af',
+            }}>
+              {cancelTarget.payment_status === 'paid' ? (
+                <>
+                  💰 <strong>Đơn đã thanh toán ({fmt(cancelTarget.total_price)}):</strong> Được hoàn tiền 100% nếu huỷ <strong>trước giờ khởi hành 24 giờ</strong>, hoặc trong <strong>30 phút ân hạn</strong> sau khi đặt (cách giờ xuất phát tối thiểu 2 giờ).
+                </>
+              ) : (
+                <>
+                  ℹ️ <strong>Đơn chưa thanh toán:</strong> Huỷ miễn phí bất cứ lúc nào trước giờ khởi hành và hệ thống sẽ nhả lại chỗ trống ngay lập tức.
+                </>
+              )}
+            </div>
+
+            <div style={{ fontSize: 13, fontWeight: 700, color: '#1e293b', marginBottom: 8 }}>
+              Vui lòng chọn lý do huỷ đơn *
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 7, marginBottom: 12 }}>
+              {CANCEL_PRESETS.map((preset) => (
+                <label
+                  key={preset}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    padding: '8px 11px',
+                    borderRadius: 8,
+                    border: `1.5px solid ${cancelPreset === preset ? '#ef4444' : '#e2e8f0'}`,
+                    background: cancelPreset === preset ? '#fef2f2' : '#f8fafc',
+                    fontSize: 13,
+                    color: '#1e293b',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <input
+                    type="radio"
+                    name="cancel_reason_preset"
+                    checked={cancelPreset === preset}
+                    onChange={() => { setCancelPreset(preset); setCancelModalErr(''); }}
+                  />
+                  <span>{preset}</span>
+                </label>
+              ))}
+            </div>
+
+            {cancelPreset === 'Khác' && (
+              <div style={{ marginBottom: 12 }}>
+                <textarea
+                  rows={3}
+                  maxLength={300}
+                  placeholder="Nhập lý do cụ thể của bạn (tối đa 300 ký tự)..."
+                  value={cancelCustom}
+                  onChange={(e) => { setCancelCustom(e.target.value); setCancelModalErr(''); }}
+                  style={{
+                    width: '100%',
+                    boxSizing: 'border-box',
+                    padding: '9px 11px',
+                    borderRadius: 8,
+                    border: '1.5px solid #cbd5e1',
+                    fontSize: 13,
+                    fontFamily: 'inherit',
+                  }}
+                />
+                <div style={{ textAlign: 'right', fontSize: 11, color: '#94a3b8' }}>
+                  {cancelCustom.length}/300
+                </div>
+              </div>
+            )}
+
+            {cancelModalErr && (
+              <div style={{
+                background: '#fef2f2',
+                border: '1px solid #fecaca',
+                color: '#dc2626',
+                padding: '9px 12px',
+                borderRadius: 8,
+                fontSize: 12.5,
+                lineHeight: 1.5,
+                marginBottom: 12,
+              }}>
+                ⚠️ {cancelModalErr}
+              </div>
+            )}
+
+            <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                disabled={Boolean(cancelId)}
+                onClick={() => setCancelTarget(null)}
+                style={{
+                  padding: '9px 16px',
+                  borderRadius: 8,
+                  border: '1px solid #cbd5e1',
+                  background: '#ffffff',
+                  color: '#334155',
+                  fontSize: 13.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Giữ lại đơn
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(cancelId)}
+                onClick={handleConfirmCancel}
+                style={{
+                  padding: '9px 18px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: '#dc2626',
+                  color: '#ffffff',
+                  fontSize: 13.5,
+                  fontWeight: 700,
+                  cursor: cancelId ? 'not-allowed' : 'pointer',
+                  opacity: cancelId ? 0.65 : 1,
+                }}
+              >
+                {cancelId ? '⏳ Đang huỷ...' : '❌ Xác nhận huỷ đơn'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

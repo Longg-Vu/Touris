@@ -428,6 +428,8 @@ class BookingListSerializer(serializers.ModelSerializer):
             'payment_method_display',
             'paid_at',
             'expires_at',
+            'cancel_reason',
+            'cancelled_at',
             'latest_transaction',
             'created_at',
         ]
@@ -487,6 +489,8 @@ class AdminBookingSerializer(serializers.ModelSerializer):
             'payment_method_display',
             'paid_at',
             'expires_at',
+            'cancel_reason',
+            'cancelled_at',
             'latest_transaction',
             'created_at',
             'updated_at',
