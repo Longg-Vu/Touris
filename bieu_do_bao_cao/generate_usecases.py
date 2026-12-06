@@ -9,23 +9,31 @@ FONT_REG_PATH = "C:/Windows/Fonts/arial.ttf"
 FONT_BOLD_PATH = "C:/Windows/Fonts/arialbd.ttf"
 FONT_ITALIC_PATH = "C:/Windows/Fonts/arialbi.ttf"
 
+# 3x supersampling -> exact 2:1 LANCZOS downsample to 1.5x logical size (~2100px wide = 345 DPI on A4)
+S = 3
+
+
+def sc(v):
+    return int(round(v * S))
+
 
 def get_font(size, bold=False, italic=False):
+    sz = max(1, sc(size))
     if italic:
-        return ImageFont.truetype(FONT_ITALIC_PATH, size)
+        return ImageFont.truetype(FONT_ITALIC_PATH, sz)
     if bold:
-        return ImageFont.truetype(FONT_BOLD_PATH, size)
-    return ImageFont.truetype(FONT_REG_PATH, size)
+        return ImageFont.truetype(FONT_BOLD_PATH, sz)
+    return ImageFont.truetype(FONT_REG_PATH, sz)
 
 
-def wrap_text(draw, text, font, max_width):
+def wrap_text(draw, text, font, max_width_px):
     words = text.split()
     lines = []
     current = ""
     for w in words:
         test = (current + " " + w).strip()
         bbox = draw.textbbox((0, 0), test, font=font)
-        if bbox[2] - bbox[0] <= max_width or not current:
+        if bbox[2] - bbox[0] <= max_width_px or not current:
             current = test
         else:
             lines.append(current)
@@ -35,51 +43,69 @@ def wrap_text(draw, text, font, max_width):
     return lines
 
 
-def draw_actor(draw, cx, cy, label):
+def save_supersampled(img, path):
+    final_w = int(round(img.width / 2))
+    final_h = int(round(img.height / 2))
+    out = img.resize((final_w, final_h), Image.Resampling.LANCZOS)
+    out.save(path, "PNG", dpi=(300, 300))
+    return path
+
+
+def draw_actor(draw, cx, cy, label, font_size=28, max_label_w=172):
     """Draw standard UML Stick Figure Actor with large bold label."""
-    r = 24
-    head_cy = cy - 54
-    draw.ellipse([cx - r, head_cy - r, cx + r, head_cy + r], fill="#ffffff", outline="#0f172a", width=4)
+    r = 25
+    head_cy = cy - 58
+    lw = sc(4)
+    draw.ellipse([sc(cx - r), sc(head_cy - r), sc(cx + r), sc(head_cy + r)],
+                 fill="#ffffff", outline="#0f172a", width=lw)
     body_top = head_cy + r
     body_bot = cy + 18
-    draw.line([cx, body_top, cx, body_bot], fill="#0f172a", width=4)
-    arm_y = body_top + 20
-    draw.line([cx - 36, arm_y, cx + 36, arm_y], fill="#0f172a", width=4)
-    leg_bot = cy + 64
-    draw.line([cx, body_bot, cx - 30, leg_bot], fill="#0f172a", width=4)
-    draw.line([cx, body_bot, cx + 30, leg_bot], fill="#0f172a", width=4)
+    draw.line([sc(cx), sc(body_top), sc(cx), sc(body_bot)], fill="#0f172a", width=lw)
+    arm_y = body_top + 22
+    draw.line([sc(cx - 38), sc(arm_y), sc(cx + 38), sc(arm_y)], fill="#0f172a", width=lw)
+    leg_bot = cy + 68
+    draw.line([sc(cx), sc(body_bot), sc(cx - 32), sc(leg_bot)], fill="#0f172a", width=lw)
+    draw.line([sc(cx), sc(body_bot), sc(cx + 32), sc(leg_bot)], fill="#0f172a", width=lw)
 
-    font = get_font(24, bold=True)
-    lines = wrap_text(draw, label, font, 185)
-    ty = leg_bot + 12
+    font = get_font(font_size, bold=True)
+    lines = wrap_text(draw, label, font, sc(max_label_w))
+    ty = sc(leg_bot + 14)
     for line in lines:
         bbox = draw.textbbox((0, 0), line, font=font)
         tw = bbox[2] - bbox[0]
         th = bbox[3] - bbox[1]
-        draw.rectangle([cx - tw / 2 - 6, ty - 2, cx + tw / 2 + 6, ty + th + 4], fill="#ffffff")
-        draw.text((cx - tw / 2, ty), line, font=font, fill="#0f172a")
-        ty += th + 7
+        draw.rectangle([sc(cx) - tw / 2 - sc(6), ty - sc(3), sc(cx) + tw / 2 + sc(6), ty + th + sc(5)], fill="#ffffff")
+        draw.text((sc(cx) - tw / 2, ty), line, font=font, fill="#0f172a")
+        ty += th + sc(8)
 
 
-def draw_usecase(draw, cx, cy, rx, ry, text, fill="#f8fafc", outline="#1e3a8a", font_size=22):
+def draw_usecase(draw, cx, cy, rx, ry, text, fill="#f8fafc", outline="#1e293b", font_size=27):
     """Draw a standard UML Use Case ellipse with large bold wrapped text."""
-    draw.ellipse([cx - rx, cy - ry, cx + rx, cy + ry], fill=fill, outline=outline, width=3)
-    font = get_font(font_size, bold=True)
-    lines = wrap_text(draw, text, font, int(rx * 1.72))
-    line_heights = []
-    line_widths = []
-    for line in lines:
-        bbox = draw.textbbox((0, 0), line, font=font)
-        line_widths.append(bbox[2] - bbox[0])
-        line_heights.append(bbox[3] - bbox[1])
-    total_h = sum(line_heights) + (len(lines) - 1) * 6
-    cur_y = cy - total_h / 2
+    draw.ellipse([sc(cx - rx), sc(cy - ry), sc(cx + rx), sc(cy + ry)],
+                 fill=fill, outline=outline, width=sc(3.2))
+    # Auto-fit slightly if wrapped text exceeds 3 lines or ellipse height
+    cur_size = font_size
+    while cur_size >= 21:
+        font = get_font(cur_size, bold=True)
+        lines = wrap_text(draw, text, font, sc(rx * 1.66))
+        line_heights = []
+        line_widths = []
+        for line in lines:
+            bbox = draw.textbbox((0, 0), line, font=font)
+            line_widths.append(bbox[2] - bbox[0])
+            line_heights.append(bbox[3] - bbox[1])
+        total_h = sum(line_heights) + (len(lines) - 1) * sc(7)
+        if total_h <= sc(ry * 1.56) and max(line_widths) <= sc(rx * 1.78):
+            break
+        cur_size -= 1
+
+    cur_y = sc(cy) - total_h / 2 - sc(2)
     for i, line in enumerate(lines):
-        draw.text((cx - line_widths[i] / 2, cur_y), line, font=font, fill="#0f172a")
-        cur_y += line_heights[i] + 6
+        draw.text((sc(cx) - line_widths[i] / 2, cur_y), line, font=font, fill="#0f172a")
+        cur_y += line_heights[i] + sc(7)
 
 
-def draw_dashed_arrow(draw, x1, y1, x2, y2, label="", color="#1e293b"):
+def draw_dashed_arrow(draw, x1, y1, x2, y2, label="", color="#0f172a"):
     dx = x2 - x1
     dy = y2 - y1
     dist = math.hypot(dx, dy)
@@ -92,158 +118,151 @@ def draw_dashed_arrow(draw, x1, y1, x2, y2, label="", color="#1e293b"):
     pos = 0
     while pos < dist - 14:
         end_pos = min(pos + dash_len, dist - 14)
-        draw.line([x1 + ux * pos, y1 + uy * pos, x1 + ux * end_pos, y1 + uy * end_pos], fill=color, width=3)
+        draw.line([sc(x1 + ux * pos), sc(y1 + uy * pos), sc(x1 + ux * end_pos), sc(y1 + uy * end_pos)],
+                  fill=color, width=sc(3.2))
         pos += dash_len + gap_len
 
-    arrow_len = 16
+    arrow_len = 18
     arrow_angle = math.radians(28)
     angle = math.atan2(dy, dx)
     ax1 = x2 - arrow_len * math.cos(angle - arrow_angle)
     ay1 = y2 - arrow_len * math.sin(angle - arrow_angle)
     ax2 = x2 - arrow_len * math.cos(angle + arrow_angle)
     ay2 = y2 - arrow_len * math.sin(angle + arrow_angle)
-    draw.line([x2, y2, ax1, ay1], fill=color, width=3)
-    draw.line([x2, y2, ax2, ay2], fill=color, width=3)
+    draw.line([sc(x2), sc(y2), sc(ax1), sc(ay1)], fill=color, width=sc(3.2))
+    draw.line([sc(x2), sc(y2), sc(ax2), sc(ay2)], fill=color, width=sc(3.2))
 
     if label:
-        font = get_font(19, italic=True)
-        mx = (x1 + x2) / 2
-        my = (y1 + y2) / 2 - 26
+        font = get_font(23, italic=True)
+        mx = sc((x1 + x2) / 2)
         bbox = draw.textbbox((0, 0), label, font=font)
         tw = bbox[2] - bbox[0]
         th = bbox[3] - bbox[1]
-        draw.rectangle([mx - tw / 2 - 5, my - 2, mx + tw / 2 + 5, my + th + 4], fill="#ffffff")
+        my = sc((y1 + y2) / 2) - th - sc(11)
+        draw.rectangle([mx - tw / 2 - sc(5), my - sc(3), mx + tw / 2 + sc(5), my + th + sc(4)], fill="#ffffff")
         draw.text((mx - tw / 2, my), label, font=font, fill="#0f172a")
 
 
 def draw_system_boundary(draw, x1, y1, x2, y2, title):
-    draw.rectangle([x1, y1, x2, y2], fill="#ffffff", outline="#0f172a", width=3)
-    font = get_font(25, bold=True)
+    draw.rectangle([sc(x1), sc(y1), sc(x2), sc(y2)], fill="#ffffff", outline="#0f172a", width=sc(3.5))
+    font = get_font(30, bold=True)
     bbox = draw.textbbox((0, 0), title, font=font)
     tw = bbox[2] - bbox[0]
     th = bbox[3] - bbox[1]
-    cx = (x1 + x2) / 2
-    draw.rectangle([cx - tw / 2 - 20, y1 + 10, cx + tw / 2 + 20, y1 + th + 26], fill="#e2e8f0", outline="#64748b", width=2)
-    draw.text((cx - tw / 2, y1 + 16), title, font=font, fill="#0f172a")
+    cx = sc((x1 + x2) / 2)
+    draw.rectangle([cx - tw / 2 - sc(24), sc(y1 + 12), cx + tw / 2 + sc(24), sc(y1 + 12) + th + sc(22)],
+                   fill="#e2e8f0", outline="#475569", width=sc(2.5))
+    draw.text((cx - tw / 2, sc(y1 + 21)), title, font=font, fill="#0f172a")
 
 
 def generate_overall_usecase():
-    """2.4.1. Biểu đồ Use Case tổng quát toàn hệ thống (Chữ to rõ nét cho Word A4)"""
-    W, H = 1500, 1340
-    img = Image.new("RGB", (W, H), "#ffffff")
+    """2.4.1. Biểu đồ Use Case tổng quát toàn hệ thống (Chữ cực to đậm, siêu nét)"""
+    W, H = 1440, 1450
+    img = Image.new("RGB", (sc(W), sc(H)), "#ffffff")
     draw = ImageDraw.Draw(img)
 
-    bx1, by1, bx2, by2 = 225, 18, 1275, 1320
+    bx1, by1, bx2, by2 = 192, 16, 1248, 1434
     draw_system_boundary(draw, bx1, by1, bx2, by2, "Hệ thống Quản lý và Đặt Tour Du lịch Tourism")
 
-    kh_x, kh_y = 110, 640
-    draw_actor(draw, kh_x, kh_y, "Khách hàng")
-
-    hdv_x, hdv_y = 1390, 370
-    draw_actor(draw, hdv_x, hdv_y, "Hướng dẫn viên du lịch")
-
-    adm_x, adm_y = 1390, 960
-    draw_actor(draw, adm_x, adm_y, "Quản trị viên")
+    kh_x, kh_y = 94, 710
+    hdv_x, hdv_y = 1346, 405
+    adm_x, adm_y = 1346, 1085
 
     left_ucs = [
-        (485, 140, "Tìm kiếm và lọc tour đa tiêu chí"),
-        (485, 270, "Xem thông tin chi tiết tour"),
-        (485, 400, "Quản lý danh sách tour yêu thích"),
-        (485, 530, "Đăng ký / Đăng nhập & Hồ sơ"),
-        (485, 660, "Đặt tour & Thanh toán (VNPay / Tiền mặt)"),
-        (485, 790, "Tra cứu, hủy đơn & hoàn tiền"),
-        (485, 920, "Gửi yêu cầu gọi lại tư vấn"),
-        (485, 1050, "Đánh giá và nhận xét tour"),
-        (485, 1190, "Trò chuyện trực tuyến (Live Chat & Bot)"),
+        (456, 152, "Tìm kiếm và lọc tour đa tiêu chí"),
+        (456, 298, "Xem thông tin chi tiết tour"),
+        (456, 444, "Quản lý danh sách tour yêu thích"),
+        (456, 590, "Đăng ký / Đăng nhập & Hồ sơ"),
+        (456, 736, "Đặt tour & Thanh toán (VNPay / Tiền mặt)"),
+        (456, 882, "Tra cứu, hủy đơn & hoàn tiền"),
+        (456, 1028, "Gửi yêu cầu gọi lại tư vấn"),
+        (456, 1174, "Đánh giá và nhận xét tour"),
+        (456, 1324, "Trò chuyện trực tuyến (Live Chat & Bot)"),
     ]
 
     right_top_ucs = [
-        (1015, 155, "Theo dõi thống kê công việc cá nhân"),
-        (1015, 295, "Quản lý tour & Kiểm tra danh sách đoàn"),
-        (1015, 435, "Gửi cảnh báo thiếu khách gom đoàn"),
-        (1015, 575, "Xử lý đơn đặt tour được phân công"),
-        (1015, 715, "Tiếp nhận tư vấn & Trả lời Live Chat"),
+        (984, 162, "Theo dõi thống kê công việc cá nhân"),
+        (984, 314, "Quản lý tour & Kiểm tra danh sách đoàn"),
+        (984, 466, "Gửi cảnh báo thiếu khách gom đoàn"),
+        (984, 618, "Xử lý đơn đặt tour được phân công"),
+        (984, 770, "Tiếp nhận tư vấn & Trả lời Live Chat"),
     ]
 
     right_bot_ucs = [
-        (1015, 865, "Theo dõi Dashboard & Doanh thu"),
-        (1015, 995, "Quản lý Tour, Điểm đến & Danh mục"),
-        (1015, 1125, "Kích hoạt Flash Sale & Điều phối HDV"),
-        (1015, 1250, "Quản lý tài khoản & Phân quyền"),
+        (984, 922, "Theo dõi Dashboard & Doanh thu"),
+        (984, 1062, "Quản lý Tour, Điểm đến & Danh mục"),
+        (984, 1202, "Kích hoạt Flash Sale & Điều phối HDV"),
+        (984, 1342, "Quản lý tài khoản & Phân quyền"),
     ]
 
-    rx, ry = 235, 52
+    rx, ry = 248, 59
 
     for ux, uy, _ in left_ucs:
-        draw.line([kh_x + 42, kh_y - 10, ux - rx, uy], fill="#1e293b", width=3)
+        draw.line([sc(kh_x + 42), sc(kh_y - 10), sc(ux - rx), sc(uy)], fill="#1e293b", width=sc(3))
 
     for ux, uy, _ in right_top_ucs:
-        draw.line([hdv_x - 42, hdv_y - 10, ux + rx, uy], fill="#1e293b", width=3)
+        draw.line([sc(hdv_x - 42), sc(hdv_y - 10), sc(ux + rx), sc(uy)], fill="#1e293b", width=sc(3))
 
     for ux, uy, _ in right_bot_ucs:
-        draw.line([adm_x - 42, adm_y - 10, ux + rx, uy], fill="#1e293b", width=3)
-    draw.line([adm_x - 42, adm_y - 25, 1015 + rx, 715], fill="#1e293b", width=3)
+        draw.line([sc(adm_x - 42), sc(adm_y - 10), sc(ux + rx), sc(uy)], fill="#1e293b", width=sc(3))
+    draw.line([sc(adm_x - 42), sc(adm_y - 25), sc(984 + rx), sc(770)], fill="#1e293b", width=sc(3))
 
-    # Re-draw actors on top of lines so lines never cross actor text
-    draw_actor(draw, kh_x, kh_y, "Khách hàng")
-    draw_actor(draw, hdv_x, hdv_y, "Hướng dẫn viên du lịch")
-    draw_actor(draw, adm_x, adm_y, "Quản trị viên")
+    draw_actor(draw, kh_x, kh_y, "Khách hàng", font_size=28, max_label_w=172)
+    draw_actor(draw, hdv_x, hdv_y, "Hướng dẫn viên du lịch", font_size=26, max_label_w=172)
+    draw_actor(draw, adm_x, adm_y, "Quản trị viên", font_size=26, max_label_w=172)
 
     for ux, uy, label in left_ucs:
-        draw_usecase(draw, ux, uy, rx, ry, label, fill="#f8fafc", outline="#1e293b", font_size=21)
+        draw_usecase(draw, ux, uy, rx, ry, label, fill="#f8fafc", outline="#1e293b", font_size=27)
     for ux, uy, label in right_top_ucs:
-        draw_usecase(draw, ux, uy, rx, ry, label, fill="#f8fafc", outline="#1e293b", font_size=21)
+        draw_usecase(draw, ux, uy, rx, ry, label, fill="#f8fafc", outline="#1e293b", font_size=27)
     for ux, uy, label in right_bot_ucs:
-        draw_usecase(draw, ux, uy, rx, ry, label, fill="#f8fafc", outline="#1e293b", font_size=21)
+        draw_usecase(draw, ux, uy, rx, ry, label, fill="#f8fafc", outline="#1e293b", font_size=27)
 
     path = os.path.join(OUT_DIR, "Hinh_2_1_UseCase_TongQuat.png")
-    img.save(path, "PNG", dpi=(300, 300))
-    return path
+    return save_supersampled(img, path)
 
 
 def generate_sub_usecase(filename, system_title, actor_name, items):
     n = len(items)
-    row_gap = 135
-    top_margin = 140
-    H = top_margin + n * row_gap + 45
-    W = 1460
+    row_gap = 148
+    top_margin = 152
+    H = top_margin + (n - 1) * row_gap + 95
+    W = 1380
 
-    img = Image.new("RGB", (W, H), "#ffffff")
+    img = Image.new("RGB", (sc(W), sc(H)), "#ffffff")
     draw = ImageDraw.Draw(img)
 
-    bx1, by1, bx2, by2 = 225, 18, W - 18, H - 18
+    bx1, by1, bx2, by2 = 192, 16, W - 16, H - 16
     draw_system_boundary(draw, bx1, by1, bx2, by2, system_title)
 
-    actor_x = 110
-    actor_y = H // 2 - 20
-    draw_actor(draw, actor_x, actor_y, actor_name)
+    actor_x = 95
+    actor_y = H // 2 - 25
 
-    main_x = 505
-    sub_x = 1165
-    rx_main, ry_main = 240, 54
-    rx_sub, ry_sub = 250, 54
+    main_x = 458
+    sub_x = 1102
+    rx_main, ry_main = 248, 60
+    rx_sub, ry_sub = 248, 60
+
+    for idx in range(n):
+        cy = top_margin + idx * row_gap
+        draw.line([sc(actor_x + 42), sc(actor_y - 10), sc(main_x - rx_main), sc(cy)], fill="#1e293b", width=sc(3))
+
+    draw_actor(draw, actor_x, actor_y, actor_name, font_size=27, max_label_w=172)
 
     for idx, item in enumerate(items):
         cy = top_margin + idx * row_gap
-        draw.line([actor_x + 42, actor_y - 10, main_x - rx_main, cy], fill="#1e293b", width=3)
-
-    draw_actor(draw, actor_x, actor_y, actor_name)
-
-    for idx, item in enumerate(items):
-        cy = top_margin + idx * row_gap
-        draw_usecase(draw, main_x, cy, rx_main, ry_main, item["main"], fill="#f8fafc", outline="#1e293b", font_size=22)
+        draw_usecase(draw, main_x, cy, rx_main, ry_main, item["main"], fill="#f8fafc", outline="#1e293b", font_size=27)
 
         if item.get("rel"):
             rel_type, sub_label = item["rel"]
-            draw_usecase(draw, sub_x, cy, rx_sub, ry_sub, sub_label, fill="#f8fafc", outline="#1e293b", font_size=21)
+            draw_usecase(draw, sub_x, cy, rx_sub, ry_sub, sub_label, fill="#f8fafc", outline="#1e293b", font_size=26)
             if rel_type == "include":
                 draw_dashed_arrow(draw, main_x + rx_main, cy, sub_x - rx_sub, cy, label="<<include>>")
             else:
                 draw_dashed_arrow(draw, sub_x - rx_sub, cy, main_x + rx_main, cy, label="<<extend>>")
 
     path = os.path.join(OUT_DIR, filename)
-    img.save(path, "PNG", dpi=(300, 300))
-    return path
+    return save_supersampled(img, path)
 
 
 if __name__ == "__main__":
@@ -258,7 +277,7 @@ if __name__ == "__main__":
             {"main": "Đăng ký / Đăng nhập & Quản lý hồ sơ", "rel": ("extend", "Đăng nhập nhanh qua Google OAuth 2.0")},
             {"main": "Đặt tour trực tuyến", "rel": ("include", "Nhập thông tin liên hệ & Tạo mã giữ chỗ BK...")},
             {"main": "Thanh toán đơn đặt tour", "rel": ("extend", "Thanh toán cổng VNPay hoặc Tiền mặt tại VP")},
-            {"main": "Tra cứu và quản lý đơn đặt tour", "rel": ("extend", "Hủy đơn trước 24h & Yêu cầu hoàn tiền")},
+            {"main": "Tra cứu và quản lý đơn đặt tour", "rel": ("extend", "Hủy đơn trực tuyến & Yêu cầu hoàn tiền")},
             {"main": "Gửi yêu cầu gọi lại tư vấn", "rel": ("include", "Tự động phân công Hướng dẫn viên phụ trách")},
             {"main": "Trò chuyện trực tuyến 24/7 (Live Chat)", "rel": ("extend", "Chuyển tiếp gặp Hướng dẫn viên du lịch")},
             {"main": "Đánh giá và nhận xét tour", "rel": ("include", "Kiểm tra điều kiện đã tham gia chuyến đi")},
