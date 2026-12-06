@@ -511,14 +511,14 @@ function SaleToursSlider() {
 
   useEffect(() => {
     let isMounted = true;
-    tourAPI.getAll({ on_sale: true })
+    tourAPI.getAll({ on_sale: true, ordering: '-updated_at' })
       .then((res) => {
         if (!isMounted) return;
         const data = res.data?.results || res.data;
         if (Array.isArray(data)) {
-          // Lọc chắc chắn các tour đang có ưu đãi giảm giá
+          // Lọc chắc chắn các tour thực sự đang có mức giảm giá > 0%
           const saleList = data.filter(
-            (t) => t.is_priority_sale || (t.sale_percent && t.sale_percent > 0)
+            (t) => Number(t.sale_percent) > 0
           );
           setTours(saleList);
         }
@@ -558,13 +558,15 @@ function SaleToursSlider() {
     return null;
   }
 
+  const maxSalePercent = tours.reduce((m, t) => Math.max(m, Number(t.sale_percent) || 0), 0) || 30;
+
   return (
     <section className="featured-section">
       <div className="featured-header">
         <div>
           <h2 className="featured-title">⚡ Tour Đang Giảm Giá</h2>
           <p className="featured-desc">
-            Cơ hội săn vé du lịch giá tốt nhất với mức ưu đãi lên đến 30% ({tours.length})
+            Cơ hội săn vé du lịch giá tốt nhất với mức ưu đãi lên đến {maxSalePercent}% ({tours.length})
           </p>
         </div>
         <Link to="/tours?on_sale=true" className="view-all-btn">
@@ -777,7 +779,7 @@ function CustomerReviewsSection() {
       rating: 5,
       tourName: 'Tour Bà Nà Hills & Cầu Vàng Đà Nẵng',
       date: 'Tháng 10/2026',
-      comment: 'Đặt tour trên web cực kỳ tiện, quét mã VietQR cái là nhận email xác nhận ngay. Bạn hướng dẫn viên nhiệt tình, chụp ảnh cho cả gia đình rất đẹp!'
+      comment: 'Đặt tour trên web cực kỳ tiện, thanh toán qua cổng VNPay xong là nhận email xác nhận ngay. Bạn hướng dẫn viên nhiệt tình, chụp ảnh cho cả gia đình rất đẹp!'
     },
     {
       id: 2,

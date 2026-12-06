@@ -76,15 +76,15 @@ function ProfilePage() {
 
   /* ── save profile ────────────────── */
   const handleSaveProfile = async () => {
-    const cleanFirst = firstName.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s+/g, ' ').trim();
-    const cleanLast = lastName.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s+/g, ' ').trim();
+    const cleanFirst = firstName.normalize('NFC').replace(/\s+/g, ' ').trim();
+    const cleanLast = lastName.normalize('NFC').replace(/\s+/g, ' ').trim();
     const cleanPhone = phone.replace(/[^\d+]/g, '');
 
-    if (!cleanFirst || cleanFirst.length < 2 || cleanFirst.length > 50 || !/^[\p{L}\p{M}\s]+$/u.test(cleanFirst)) {
+    if (!cleanFirst || cleanFirst.length < 2 || cleanFirst.length > 50 || !/^[\p{L}\p{M}\s]+$/u.test(cleanFirst) || !/\p{L}/u.test(cleanFirst)) {
       setSaveErr('Họ phải có từ 2–50 ký tự, chỉ gồm chữ cái và khoảng trắng.');
       return;
     }
-    if (cleanLast && (cleanLast.length > 50 || !/^[\p{L}\p{M}\s]+$/u.test(cleanLast))) {
+    if (cleanLast && (cleanLast.length > 50 || !/^[\p{L}\p{M}\s]+$/u.test(cleanLast) || !/\p{L}/u.test(cleanLast))) {
       setSaveErr('Tên tối đa 50 ký tự, chỉ gồm chữ cái và khoảng trắng.');
       return;
     }
@@ -400,7 +400,7 @@ function ProfilePage() {
                         className="pp-input"
                         maxLength={50}
                         value={firstName}
-                        onChange={e => setFirstName(e.target.value.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s{2,}/g, ' '))}
+                        onChange={e => setFirstName(e.target.value)}
                         placeholder="Nguyễn"
                       />
                     : <div className="pp-info-value">{profile.first_name || '—'}</div>
@@ -413,7 +413,7 @@ function ProfilePage() {
                         className="pp-input"
                         maxLength={50}
                         value={lastName}
-                        onChange={e => setLastName(e.target.value.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s{2,}/g, ' '))}
+                        onChange={e => setLastName(e.target.value)}
                         placeholder="Văn A"
                       />
                     : <div className="pp-info-value">{profile.last_name || '—'}</div>

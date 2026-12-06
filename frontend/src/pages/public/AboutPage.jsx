@@ -58,8 +58,8 @@ const STATS = [
 const CORE_VALUES = [
   {
     icon: '⚡',
-    title: 'Thanh Toán VietQR Tức Thì',
-    desc: 'Tự động tạo mã QR chính xác từng đồng, tích hợp sẵn số tài khoản và mã đơn đặt tour, xác nhận cọc nhanh chóng.'
+    title: 'Thanh Toán VNPay Tức Thì',
+    desc: 'Tích hợp cổng thanh toán trực tuyến VNPay bảo mật chữ ký HMAC-SHA512, xác nhận đơn tức thời hoặc giữ chỗ thanh toán tiền mặt tại văn phòng.'
   },
   {
     icon: '💬',
@@ -143,8 +143,8 @@ export default function AboutPage() {
               <p className="story-paragraph">
                 Với mục tiêu <em>"Chuyển đổi số ngành du lịch"</em>, chúng tôi xây dựng một nền tảng all-in-one: 
                 nơi du khách có thể khám phá lịch trình chi tiết theo từng ngày, lưu lại các tour yêu thích, 
-                thanh toán cọc tự động qua mã <strong>VietQR</strong> chỉ trong vài giây, và nhận hỗ trợ 24/7 
-                từ cả Trợ lý ảo AI và đội ngũ <strong>Hướng dẫn viên bản địa</strong> dày dạn kinh nghiệm.
+                thanh toán trực tuyến an toàn qua cổng <strong>VNPay</strong> chỉ trong vài giây, và nhận hỗ trợ 24/7 
+                từ Trợ lý ảo cùng đội ngũ <strong>Hướng dẫn viên bản địa</strong> dày dạn kinh nghiệm.
               </p>
 
               <div className="story-highlights">
@@ -261,9 +261,9 @@ export default function AboutPage() {
             </div>
             <div className="step-card">
               <div className="step-number">03</div>
-              <div className="step-icon">📱</div>
-              <h4>Quét Mã VietQR</h4>
-              <p>Thanh toán cọc nhanh chóng qua ứng dụng ngân hàng bất kỳ với mã QR tự sinh.</p>
+              <div className="step-icon">💳</div>
+              <h4>Thanh Toán VNPay</h4>
+              <p>Thanh toán trực tuyến qua cổng VNPay bảo mật HMAC-SHA512 hoặc giữ chỗ thanh toán tiền mặt tại văn phòng.</p>
             </div>
             <div className="step-card">
               <div className="step-number">04</div>

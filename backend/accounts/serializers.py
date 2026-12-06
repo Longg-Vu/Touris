@@ -3,20 +3,27 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from django.contrib.auth import get_user_model
 from django.contrib.auth.password_validation import validate_password
 import re
+import unicodedata
 
 User = get_user_model()
 PHONE_REGEX = re.compile(r'^(0|\+84)((3|5|7|8|9)[0-9]{8}|2[0-9]{9})$')
 
 
 def _validate_person_name_part(value, label, required=True):
-    cleaned = re.sub(r'\s+', ' ', str(value or '').strip())
+    normalized = unicodedata.normalize('NFC', str(value or ''))
+    cleaned = re.sub(r'\s+', ' ', normalized).strip()
     if not cleaned:
         if required:
             raise serializers.ValidationError(f'Vui lòng nhập {label}.')
         return ''
     if len(cleaned) > 50 or (required and len(cleaned) < 2):
         raise serializers.ValidationError(f'{label.capitalize()} phải có từ 2 đến 50 ký tự.' if required else f'{label.capitalize()} không được vượt quá 50 ký tự.')
-    if not all(ch.isalpha() or ch == ' ' for ch in cleaned) or not any(ch.isalpha() for ch in cleaned):
+    is_valid_chars = all(
+        ch == ' ' or unicodedata.category(ch)[0] in ('L', 'M')
+        for ch in cleaned
+    )
+    has_letter = any(unicodedata.category(ch)[0] == 'L' for ch in cleaned)
+    if not is_valid_chars or not has_letter:
         raise serializers.ValidationError(f'{label.capitalize()} chỉ được chứa chữ cái và khoảng trắng, không chứa số hay ký tự đặc biệt.')
     return cleaned
 

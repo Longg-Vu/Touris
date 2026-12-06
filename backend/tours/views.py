@@ -28,7 +28,8 @@ Endpoints quản trị (Admin/Staff):
   POST   /api/tours/admin/tours/{id}/toggle/ → bật/tắt is_active
 """
 
-from django.db.models import Count, Q, Sum
+from django.db.models import Case, Count, DecimalField, ExpressionWrapper, F, Q, Sum, Value, When
+from django.db.models.functions import Round
 from django.utils import timezone
 from rest_framework import viewsets, filters, permissions, status
 from rest_framework.decorators import action
@@ -60,6 +61,8 @@ class TourFilter(django_filters.FilterSet):
     date       = django_filters.DateFilter(method='filter_by_date')
     ids        = django_filters.CharFilter(method='filter_by_ids')
     on_sale    = django_filters.BooleanFilter(method='filter_on_sale')
+    min_price  = django_filters.NumberFilter(method='filter_min_price')
+    max_price  = django_filters.NumberFilter(method='filter_max_price')
 
     class Meta:
         model  = Tour
@@ -67,12 +70,22 @@ class TourFilter(django_filters.FilterSet):
             'is_featured', 'is_hot', 'destination', 'destination__slug',
             'category', 'category__slug', 'is_active', 'categories',
             'start_date', 'end_date', 'date', 'ids', 'is_priority_sale',
-            'on_sale',
+            'on_sale', 'min_price', 'max_price',
         ]
+
+    def filter_min_price(self, queryset, name, value):
+        if value is not None and value >= 0:
+            return queryset.filter(effective_price__gte=value)
+        return queryset
+
+    def filter_max_price(self, queryset, name, value):
+        if value is not None and value >= 0:
+            return queryset.filter(effective_price__lte=value)
+        return queryset
 
     def filter_on_sale(self, queryset, name, value):
         if value:
-            return queryset.filter(Q(is_priority_sale=True) | Q(sale_percent__gt=0))
+            return queryset.filter(sale_percent__gt=0).order_by('-updated_at', '-sale_percent')
         return queryset
 
     def filter_by_categories(self, queryset, name, value):
@@ -124,19 +137,55 @@ class TourViewSet(viewsets.ReadOnlyModelViewSet):
     filter_backends  = [DjangoFilterBackend, filters.SearchFilter, filters.OrderingFilter]
     filterset_class  = TourFilter
     search_fields    = ['name', 'destination__name', 'category__name']
-    ordering_fields  = ['rating', 'price_adult', 'created_at', 'review_count']
+    ordering_fields  = ['rating', 'price_adult', 'effective_price', 'created_at', 'updated_at', 'sale_percent', 'review_count']
 
     def get_queryset(self):
         """
-        Trả về queryset tour đang active.
-        select_related: JOIN bảng category và destination trong 1 câu SQL
-        (thay vì N+1 queries riêng lẻ - tối ưu hiệu năng)
+        Trả về queryset tour đang active kèm `effective_price` (giá bán thực tế sau giảm giá)
+        để lọc min_price/max_price và sắp xếp giá thấp/cao luôn khớp với giá hiển thị.
         """
         from bookings.services import sync_expired_or_filled_sales
         sync_expired_or_filled_sales()
-        return Tour.objects.filter(
-            is_active=True
-        ).select_related('category', 'destination', 'guide')
+        effective_price_expr = Case(
+            When(
+                sale_percent__gt=0,
+                then=Round(
+                    ExpressionWrapper(
+                        F('price_adult') * (Value(100) - F('sale_percent')) / Value(100.0),
+                        output_field=DecimalField(max_digits=14, decimal_places=2),
+                    )
+                ),
+            ),
+            default=F('price_adult'),
+            output_field=DecimalField(max_digits=14, decimal_places=0),
+        )
+        return (
+            Tour.objects.filter(is_active=True)
+            .select_related('category', 'destination', 'guide')
+            .annotate(effective_price=effective_price_expr)
+        )
+
+    @action(detail=False, methods=['get'], url_path='price-bounds')
+    def price_bounds(self, request):
+        """
+        GET /api/tours/tours/price-bounds/
+        Trả về khoảng giá thực tế (thấp nhất / cao nhất sau giảm giá) để Frontend cấu hình thanh kéo lọc giá.
+        """
+        import math
+        from django.db.models import Max, Min
+
+        agg = self.get_queryset().aggregate(
+            min_price=Min('effective_price'),
+            max_price=Max('effective_price'),
+        )
+        raw_min = int(agg['min_price'] or 0)
+        raw_max = int(agg['max_price'] or 20_000_000)
+        slider_max = max(5_000_000, int(math.ceil(raw_max / 1_000_000) * 1_000_000))
+        return Response({
+            'min_price': raw_min,
+            'max_price': raw_max,
+            'slider_max': slider_max,
+        })
 
     @action(detail=True, methods=['get'], url_path='availability')
     def availability(self, request, pk=None):

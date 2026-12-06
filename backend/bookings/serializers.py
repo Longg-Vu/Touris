@@ -4,9 +4,32 @@ BOOKINGS APP - Serializers
 Chuyển đổi Booking object ↔ JSON để giao tiếp với frontend.
 """
 
+import re
+import unicodedata
 from rest_framework import serializers
 from .models import Booking, ConsultationRequest, PaymentTransaction
 from tours.models import Tour
+
+
+def normalize_and_validate_person_name(raw_value, empty_msg='Vui lòng nhập họ và tên liên hệ.', max_len=100):
+    """
+    Chuẩn hoá họ tên tiếng Việt về Unicode NFC (hỗ trợ cả NFC lẫn NFD tổ hợp dấu)
+    và kiểm tra chỉ chứa chữ cái (kể cả dấu tiếng Việt), dấu thanh tổ hợp và khoảng trắng.
+    """
+    normalized = unicodedata.normalize('NFC', str(raw_value or ''))
+    cleaned = re.sub(r'\s+', ' ', normalized).strip()
+    if not cleaned:
+        return None, empty_msg
+    if len(cleaned) < 2 or len(cleaned) > max_len:
+        return None, f'Họ và tên phải có độ dài từ 2 đến {max_len} ký tự.'
+    is_valid_chars = all(
+        ch == ' ' or unicodedata.category(ch)[0] in ('L', 'M')
+        for ch in cleaned
+    )
+    has_letter = any(unicodedata.category(ch)[0] == 'L' for ch in cleaned)
+    if not is_valid_chars or not has_letter:
+        return None, 'Họ và tên chỉ được chứa chữ cái và khoảng trắng, không chứa số hay ký tự đặc biệt.'
+    return cleaned, None
 
 
 class BookingCreateSerializer(serializers.ModelSerializer):
@@ -91,14 +114,14 @@ class BookingCreateSerializer(serializers.ModelSerializer):
         if num_children < 0 or num_children > 50:
             errors['num_children'] = 'Số lượng trẻ em phải từ 0 đến 50 khách mỗi đơn.'
 
-        # 2. Validate họ và tên liên hệ
-        name_clean = re.sub(r'\s+', ' ', str(attrs.get('contact_name') or '').strip())
-        if not name_clean:
-            errors['contact_name'] = 'Vui lòng nhập họ và tên liên hệ.'
-        elif len(name_clean) < 2 or len(name_clean) > 100:
-            errors['contact_name'] = 'Họ và tên phải có độ dài từ 2 đến 100 ký tự.'
-        elif not all(ch.isalpha() or ch == ' ' for ch in name_clean) or not any(ch.isalpha() for ch in name_clean):
-            errors['contact_name'] = 'Họ và tên chỉ được chứa chữ cái và khoảng trắng, không chứa số hay ký tự đặc biệt.'
+        # 2. Validate họ và tên liên hệ (hỗ trợ đầy đủ tiếng Việt có dấu NFC/NFD)
+        name_clean, name_err = normalize_and_validate_person_name(
+            attrs.get('contact_name'),
+            empty_msg='Vui lòng nhập họ và tên liên hệ.',
+            max_len=100,
+        )
+        if name_err:
+            errors['contact_name'] = name_err
         else:
             attrs['contact_name'] = name_clean
 
@@ -591,15 +614,14 @@ class ConsultationCreateSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'created_at']
 
     def validate_customer_name(self, value):
-        import re
-        val = re.sub(r'\s+', ' ', str(value or '').strip())
-        if not val:
-            raise serializers.ValidationError('Vui lòng nhập họ và tên của bạn.')
-        if len(val) < 2 or len(val) > 100:
-            raise serializers.ValidationError('Họ và tên phải có độ dài từ 2 đến 100 ký tự.')
-        if not all(ch.isalpha() or ch == ' ' for ch in val) or not any(ch.isalpha() for ch in val):
-            raise serializers.ValidationError('Họ và tên chỉ được chứa chữ cái và khoảng trắng, không chứa số hay ký tự đặc biệt.')
-        return val
+        cleaned, err = normalize_and_validate_person_name(
+            value,
+            empty_msg='Vui lòng nhập họ và tên của bạn.',
+            max_len=100,
+        )
+        if err:
+            raise serializers.ValidationError(err)
+        return cleaned
 
     def validate_phone(self, value):
         import re

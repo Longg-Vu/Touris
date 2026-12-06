@@ -6,12 +6,12 @@ import './ContactPage.css';
 
 const FAQ_ITEMS = [
   {
-    q: 'Thanh toán qua mã VietQR trên hệ thống hoạt động như thế nào?',
-    a: 'Ngay sau khi bạn chọn ngày khởi hành và xác nhận đặt tour, hệ thống sẽ tự động tạo mã VietQR chuẩn Napas247 chứa sẵn số tài khoản công ty, số tiền chính xác và nội dung chuyển khoản (BOOKING + Mã đơn). Bạn chỉ cần mở ứng dụng ngân hàng bất kỳ quét mã là hoàn tất trong 5 giây.'
+    q: 'Thanh toán trực tuyến qua cổng VNPay trên hệ thống hoạt động như thế nào?',
+    a: 'Ngay sau khi bạn chọn ngày khởi hành và xác nhận đặt tour, hệ thống cung cấp hai phương thức thanh toán: thanh toán trực tuyến qua cổng VNPay (hỗ trợ thẻ ATM nội địa, Ví VNPay, QR Pay, Visa/MasterCard, giữ chỗ 15 phút và tự động xác nhận đơn sau khi xác thực chữ ký HMAC-SHA512) hoặc giữ chỗ thanh toán tiền mặt tại văn phòng trong vòng 24 giờ.'
   },
   {
     q: 'Chính sách hoàn hủy hoặc đổi ngày khởi hành như thế nào?',
-    a: 'Du khách được hỗ trợ hủy hoặc đổi lịch miễn phí trước ngày khởi hành từ 3 – 7 ngày (tùy tuyến tour). Bạn có thể quản lý đơn trực tiếp tại mục "Đơn đặt của tôi" hoặc nhắn qua khung Chat trực tuyến 24/7 để được hỗ trợ ngay.'
+    a: 'Hệ thống áp dụng chính sách huỷ 3 tầng linh hoạt: đơn chưa thanh toán được huỷ tự do trước giờ khởi hành để nhả chỗ; đơn đã thanh toán được huỷ trực tuyến và hoàn tiền 100% khi còn cách giờ khởi hành ít nhất 24 giờ, hoặc trong vòng 30 phút ân hạn sau khi đặt (còn cách giờ khởi hành tối thiểu 2 giờ). Bạn có thể thao tác trực tiếp tại mục "Đơn đặt của tôi".'
   },
   {
     q: 'Giá vé dành cho trẻ em được tính ra sao?',
@@ -32,12 +32,12 @@ const PHONE_REGEX = /^(0|\+84)((3|5|7|8|9)[0-9]{8}|2[0-9]{9})$/;
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[a-zA-Z]{2,}$/;
 
 function validateContactFields(name, phone, email) {
-  const cleanName = String(name || '').replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s+/g, ' ').trim();
+  const cleanName = String(name || '').normalize('NFC').replace(/\s+/g, ' ').trim();
   const cleanPhone = String(phone || '').replace(/[^\d+]/g, '');
   const cleanEmail = String(email || '').trim().toLowerCase();
 
   if (!cleanName) return { ok: false, cleanName, cleanPhone, cleanEmail, error: 'Vui lòng nhập họ và tên liên hệ.' };
-  if (cleanName.length < 2 || cleanName.length > 100 || !NAME_REGEX.test(cleanName)) {
+  if (cleanName.length < 2 || cleanName.length > 100 || !NAME_REGEX.test(cleanName) || !/\p{L}/u.test(cleanName)) {
     return { ok: false, cleanName, cleanPhone, cleanEmail, error: 'Họ và tên phải từ 2–100 ký tự, chỉ gồm chữ cái và khoảng trắng.' };
   }
   if (!cleanPhone) return { ok: false, cleanName, cleanPhone, cleanEmail, error: 'Vui lòng nhập số điện thoại liên hệ.' };
@@ -103,10 +103,8 @@ export default function ContactPage() {
     let inlineWarn = '';
 
     if (name === 'customer_name') {
-      nextVal = value.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s{2,}/g, ' ');
-      if (value !== nextVal && value.replace(/\s+/g, ' ') !== nextVal) {
-        inlineWarn = 'Họ và tên chỉ được nhập chữ cái và khoảng trắng (không nhập số hoặc ký tự đặc biệt).';
-      }
+      // Không sửa chuỗi trực tiếp trong onChange để không làm hỏng bộ gõ tiếng Việt (Telex/VNI/UniKey)
+      nextVal = value;
     } else if (name === 'phone') {
       nextVal = value.replace(/[^\d+]/g, '').replace(/(?!^)\+/g, '');
       if (value !== nextVal) {
@@ -202,7 +200,7 @@ export default function ContactPage() {
             <span className="contact-sec-tag">THÔNG TIN LIÊN HỆ</span>
             <h2 className="contact-sec-title">Kết Nối Trực Tiếp Với Tourism</h2>
             <p className="contact-sec-desc">
-              Mọi thắc mắc về lịch trình, thanh toán VietQR hoặc đặt tour thiết kế riêng đều được phản hồi nhanh chóng trong vòng 15 phút.
+              Mọi thắc mắc về lịch trình, thanh toán VNPay hoặc đặt tour thiết kế riêng đều được phản hồi nhanh chóng trong vòng 15 phút.
             </p>
 
             <div className="contact-cards-list">
@@ -239,7 +237,7 @@ export default function ContactPage() {
                 <div>
                   <h4>Giờ Làm Việc</h4>
                   <p><strong>Thứ 2 – Chủ Nhật:</strong> 07:30 – 22:00</p>
-                  <span>Trợ lý ảo AI & Live Chat hoạt động xuyên suốt 24/7</span>
+                  <span>Trợ lý ảo & Live Chat hoạt động xuyên suốt 24/7</span>
                 </div>
               </div>
             </div>

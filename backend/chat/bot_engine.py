@@ -79,8 +79,12 @@ def process_customer_message(session, customer_text):
 
     # 2. Khách hỏi về Sale / Giảm giá / Khuyến mãi / Tour hot
     if any(kw in text_lower for kw in ['giảm giá', 'sale', 'ưu đãi', 'khuyến mãi', 'giá rẻ', 'tour rẻ', 'tour hot', 'đang hot', 'deal']):
-        # Lấy các tour đang có ưu đãi
-        sale_tours = list(Tour.objects.filter(is_active=True, is_priority_sale=True).select_related('destination')[:4])
+        # Lấy các tour đang giảm giá (ưu tiên tour vừa bật / cập nhật Flash Sale lên đầu)
+        sale_tours = list(
+            Tour.objects.filter(is_active=True, sale_percent__gt=0)
+            .select_related('destination')
+            .order_by('-updated_at', '-sale_percent')[:4]
+        )
         if len(sale_tours) < 4:
             more_tours = Tour.objects.filter(is_active=True, is_hot=True).exclude(id__in=[t.id for t in sale_tours]).select_related('destination')[:4 - len(sale_tours)]
             sale_tours.extend(more_tours)
@@ -96,7 +100,7 @@ def process_customer_message(session, customer_text):
                 'destination': t.destination.name if t.destination else 'Việt Nam',
                 'original_price': orig_p,
                 'final_price': final_p,
-                'sale_percent': t.sale_percent if t.is_priority_sale else 0,
+                'sale_percent': t.sale_percent or 0,
             })
 
         reply_text = (
@@ -114,12 +118,12 @@ def process_customer_message(session, customer_text):
         return
 
     # 3. Khách hỏi về Phương thức đặt tour & Thanh toán
-    if any(kw in text_lower for kw in ['thanh toán', 'chuyển khoản', 'vietqr', 'tiền mặt', 'đặt cọc', 'trả tiền', 'ngân hàng']):
+    if any(kw in text_lower for kw in ['thanh toán', 'chuyển khoản', 'vnp', 'tiền mặt', 'đặt cọc', 'trả tiền', 'ngân hàng']):
         reply_text = (
-            "💳 **Phương thức đặt tour & Thanh toán siêu tiện lợi:**\n\n"
-            "1. **Quét mã VietQR tự động:** Xác nhận thanh toán ngay lập tức không cần chụp màn hình chuyển khoản.\n"
-            "2. **Thanh toán sau / Nhận tư vấn:** Bạn có thể bấm *'Cần tư vấn thêm'* để chuyên viên gọi điện hỗ trợ, chốt lịch trình rồi thanh toán sau.\n"
-            "3. **Bảo mật tuyệt đối:** Hoàn tiền 100% theo chính sách nếu có thay đổi đột xuất."
+            "💳 **Phương thức đặt tour & Thanh toán tại Tourism Vietnam:**\n\n"
+            "1. **Thanh toán trực tuyến qua cổng VNPay:** Hỗ trợ thẻ ATM nội địa, Ví VNPay, QR Pay, Visa/MasterCard; xác thực chữ ký bảo mật **HMAC-SHA512**, giữ chỗ **15 phút** và tự động xác nhận đơn ngay khi giao dịch thành công.\n"
+            "2. **Thanh toán tiền mặt tại văn phòng:** Giữ chỗ trong vòng **24 giờ**, đơn hàng được xác nhận ngay khi bạn đóng tiền trực tiếp tại quầy.\n"
+            "3. **Nhận tư vấn trước khi đặt:** Bạn có thể bấm *'Cần tư vấn thêm'* trên trang chi tiết tour để Hướng dẫn viên gọi điện hỗ trợ."
         )
         ChatMessage.objects.create(
             session=session,
@@ -132,10 +136,10 @@ def process_customer_message(session, customer_text):
     # 4. Khách hỏi về Huỷ tour & Hoàn tiền
     if any(kw in text_lower for kw in ['huỷ', 'hủy', 'hoàn tiền', 'đổi ngày', 'đổi tour', 'hoàn vé']):
         reply_text = (
-            "🛡️ **Chính sách Huỷ tour & Hoàn tiền an tâm 100%:**\n\n"
-            "• **Miễn phí huỷ trước 24 giờ:** Hoàn lại **100% số tiền** nếu bạn huỷ tour trước giờ khởi hành ít nhất 24h.\n"
-            "• **Huỷ trong vòng 24 giờ:** Áp dụng phí theo quy định dịch vụ (phương tiện, khách sạn đã đặt trước).\n"
-            "• **Hỗ trợ đổi ngày:** Tourism hỗ trợ chuyển đổi ngày khởi hành miễn phí nếu thông báo sớm."
+            "🛡️ **Chính sách Huỷ tour & Hoàn tiền 3 tầng tại Tourism Vietnam:**\n\n"
+            "• **Đơn chưa thanh toán:** Được huỷ tự do bất cứ lúc nào trước giờ khởi hành để giải phóng chỗ trống.\n"
+            "• **Đơn đã thanh toán (trước 24 giờ):** Hoàn lại **100% số tiền** nếu huỷ trực tuyến trước giờ khởi hành ít nhất 24 giờ.\n"
+            "• **Ngoại lệ ân hạn đặt nhầm (30 phút):** Nếu đặt sát ngày đi (dưới 24 giờ), vẫn được huỷ miễn phí và hoàn 100% trong vòng **30 phút đầu sau khi đặt** (khi còn cách giờ khởi hành tối thiểu 2 giờ)."
         )
         ChatMessage.objects.create(
             session=session,

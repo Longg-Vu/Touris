@@ -430,14 +430,14 @@ def sync_expired_or_filled_sales(tour_ids=None, force=False):
     expire_unpaid_bookings()
 
     closed_count = 0
+    today_local = timezone.localdate()
     for tour in tours:
-        min_date = get_min_bookable_date(tour)
         capacity = get_tour_capacity(tour)
         was_flash_sale = (tour.sale_percent or 0) > 0
         old_percent = tour.sale_percent or 0
 
         if tour.sale_target_date:
-            if tour.sale_target_date < min_date:
+            if tour.sale_target_date < today_local:
                 clear_tour_sale_state(tour)
                 closed_count += 1
                 continue

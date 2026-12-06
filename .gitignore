@@ -37,3 +37,29 @@ backend/db.sqlite3
 
 # Docker volumes (chỉ bỏ qua nếu mount local)
 postgres_data/
+
+# Demo video, voice & tài liệu báo cáo (không liên quan đến mã nguồn)
+video/
+voice/
+*.mp4
+*.mkv
+*.mov
+*.mp3
+*.wav
+
+# Ảnh biểu đồ báo cáo & kịch bản/file Word demo đồ án
+bieu_do_bao_cao/
+docs/demo/
+*.docx
+*.doc
+*.pdf
+*.pptx
+*.xlsx
+~$*
+
+# File biến môi trường nhạy cảm (chỉ giữ lại .env.example nếu có)
+.env
+.env.*
+!.env.example
+
+

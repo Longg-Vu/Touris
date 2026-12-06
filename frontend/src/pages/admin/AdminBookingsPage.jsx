@@ -694,7 +694,7 @@ function AdminBookingsPage() {
           <span style={{ fontSize: 20 }}>🧭</span>
           <span>
             Bạn đang xem các đơn đặt thuộc <strong>tour bạn phụ trách</strong>.
-            Bạn có thể <strong>Xác nhận</strong> (khi khách đã chuyển khoản), <strong>Hoàn thành</strong> sau khi dẫn tour, hoặc <strong>Huỷ</strong> nếu khách yêu cầu.
+            Bạn có thể <strong>Xác nhận</strong> (khi khách đã thanh toán tiền mặt tại văn phòng), <strong>Hoàn thành</strong> sau khi dẫn tour, hoặc <strong>Huỷ</strong> nếu khách yêu cầu.
           </span>
         </div>
       )}

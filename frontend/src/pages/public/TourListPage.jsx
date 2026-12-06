@@ -11,6 +11,37 @@ function formatCurrency(amount) {
   return new Intl.NumberFormat('vi-VN').format(num) + ' ₫';
 }
 
+// Format gọn cho nút hiển thị khoảng giá (VD: 500k, 1.5tr)
+function formatCompactPrice(val) {
+  if (val >= 1000000) {
+    const m = val / 1000000;
+    return `${Number.isInteger(m) ? m : Number(m.toFixed(1))}tr`;
+  }
+  if (val >= 1000) {
+    return `${Math.round(val / 1000)}k`;
+  }
+  return `${val}₫`;
+}
+
+// Định dạng số có dấu chấm phân cách hàng nghìn khi nhập ô giá
+function formatPriceInput(val) {
+  if (val === '' || val === null || val === undefined) return '';
+  const digits = String(val).replace(/\D/g, '');
+  if (!digits) return '';
+  return new Intl.NumberFormat('vi-VN').format(Number(digits));
+}
+
+const DEFAULT_PRICE_MAX = 20000000;
+const PRICE_STEP = 50000;
+
+const PRICE_PRESETS = [
+  { id: 'under_500k', label: 'Dưới 500k', min: null, max: 500000 },
+  { id: '500k_1m',    label: '500k – 1 triệu', min: 500000, max: 1000000 },
+  { id: '1m_3m',      label: '1 – 3 triệu', min: 1000000, max: 3000000 },
+  { id: '3m_5m',      label: '3 – 5 triệu', min: 3000000, max: 5000000 },
+  { id: 'over_5m',    label: 'Trên 5 triệu', min: 5000000, max: null },
+];
+
 function TourListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -44,33 +75,87 @@ function TourListPage() {
     setCurrentPage(1);
   };
 
-  // Trạng thái menu dropdown đang mở ('city' | 'date' | 'sort' | null)
+  // Trạng thái menu dropdown đang mở ('city' | 'date' | 'price' | 'sort' | null)
   const [activeDropdown, setActiveDropdown] = useState(null);
 
-  // Panel lọc nâng cao
+  // Khoảng giá tối đa thực tế (tải từ API price-bounds) & khoảng giá đang áp dụng
+  const [priceMax, setPriceMax] = useState(DEFAULT_PRICE_MAX);
+  const [appliedPriceRange, setAppliedPriceRange] = useState(() => {
+    const minP = Number(searchParams.get('min_price'));
+    const maxP = Number(searchParams.get('max_price'));
+    return {
+      min: Number.isFinite(minP) && minP > 0 ? minP : null,
+      max: Number.isFinite(maxP) && maxP > 0 ? maxP : null,
+    };
+  });
+
+  // Panel lọc nâng cao & state tạm cho giá/danh mục (chỉ áp dụng khi bấm nút)
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
-  const [priceRange, setPriceRange] = useState([0, 103311259]);
-  const PRICE_MAX = 103311259;
-  const [guideLanguage, setGuideLanguage] = useState([]);
-  // Danh mục đang chọn trong panel (tạm thời, chỉ apply khi bấm nút)
+  const [draftPriceRange, setDraftPriceRange] = useState([0, DEFAULT_PRICE_MAX]);
   const [panelCategories, setPanelCategories] = useState([]);
 
-  // Mở panel thì sync panelCategories với selectedCategories
+  const hasPriceFilter = appliedPriceRange.min !== null || appliedPriceRange.max !== null;
+
+  const syncDraftFromApplied = (ceiling = priceMax) => {
+    const dMin = appliedPriceRange.min !== null ? Math.min(appliedPriceRange.min, ceiling) : 0;
+    const dMax = appliedPriceRange.max !== null ? Math.min(appliedPriceRange.max, ceiling) : ceiling;
+    setDraftPriceRange([Math.min(dMin, dMax), Math.max(dMin, dMax)]);
+  };
+
+  const commitDraftPrice = (rawMin, rawMax) => {
+    let minVal = Math.max(0, Number(rawMin) || 0);
+    let maxVal = Math.max(0, Number(rawMax) || priceMax);
+    if (minVal > maxVal) {
+      [minVal, maxVal] = [maxVal, minVal];
+    }
+    const nextMin = minVal > 0 ? minVal : null;
+    const nextMax = maxVal < priceMax ? maxVal : null;
+    setAppliedPriceRange({ min: nextMin, max: nextMax });
+    setCurrentPage(1);
+  };
+
+  const applyPricePreset = (preset, closeDropdown = true) => {
+    setAppliedPriceRange({ min: preset.min, max: preset.max });
+    setDraftPriceRange([preset.min ?? 0, preset.max ?? priceMax]);
+    setCurrentPage(1);
+    if (closeDropdown) {
+      setActiveDropdown(null);
+    }
+  };
+
+  const isPresetActive = (preset, rangeMin, rangeMax) => {
+    const expectedMin = preset.min ?? 0;
+    const expectedMax = preset.max ?? priceMax;
+    return rangeMin === expectedMin && rangeMax === expectedMax;
+  };
+
+  // Mở dropdown giá thì đồng bộ draft với khoảng giá đang áp dụng
+  const togglePriceDropdown = () => {
+    if (activeDropdown === 'price') {
+      setActiveDropdown(null);
+    } else {
+      syncDraftFromApplied();
+      setActiveDropdown('price');
+    }
+  };
+
+  // Mở panel lọc nâng cao thì đồng bộ state tạm với bộ lọc hiện tại
   const openFilterPanel = () => {
     setPanelCategories([...selectedCategories]);
+    syncDraftFromApplied();
+    setActiveDropdown(null);
     setFilterPanelOpen(true);
   };
 
   const applyFilterPanel = () => {
     setSelectedCategories(panelCategories);
-    setCurrentPage(1);
+    commitDraftPrice(draftPriceRange[0], draftPriceRange[1]);
     setFilterPanelOpen(false);
   };
 
   const clearFilterPanel = () => {
     setPanelCategories([]);
-    setPriceRange([0, PRICE_MAX]);
-    setGuideLanguage([]);
+    setDraftPriceRange([0, priceMax]);
   };
 
   // Khóa scroll body khi panel lọc đang mở
@@ -86,7 +171,16 @@ function TourListPage() {
   }, [filterPanelOpen]);
 
   // Reset trang về 1 khi bất kỳ tiêu chí lọc nào thay đổi
-  const prevFiltersRef = useRef({ selectedCity, selectedCategories, sortBy, searchKeyword, selectedDateRange, onlySale });
+  const prevFiltersRef = useRef({
+    selectedCity,
+    selectedCategories,
+    sortBy,
+    searchKeyword,
+    selectedDateRange,
+    onlySale,
+    minPrice: appliedPriceRange.min,
+    maxPrice: appliedPriceRange.max,
+  });
   useEffect(() => {
     const prev = prevFiltersRef.current;
     if (
@@ -95,13 +189,24 @@ function TourListPage() {
       prev.sortBy !== sortBy ||
       prev.searchKeyword !== searchKeyword ||
       prev.onlySale !== onlySale ||
+      prev.minPrice !== appliedPriceRange.min ||
+      prev.maxPrice !== appliedPriceRange.max ||
       prev.selectedDateRange?.startDate !== selectedDateRange?.startDate ||
       prev.selectedDateRange?.endDate !== selectedDateRange?.endDate
     ) {
       setCurrentPage(1);
-      prevFiltersRef.current = { selectedCity, selectedCategories, sortBy, searchKeyword, selectedDateRange, onlySale };
+      prevFiltersRef.current = {
+        selectedCity,
+        selectedCategories,
+        sortBy,
+        searchKeyword,
+        selectedDateRange,
+        onlySale,
+        minPrice: appliedPriceRange.min,
+        maxPrice: appliedPriceRange.max,
+      };
     }
-  }, [selectedCity, selectedCategories, sortBy, searchKeyword, selectedDateRange, onlySale]);
+  }, [selectedCity, selectedCategories, sortBy, searchKeyword, selectedDateRange, onlySale, appliedPriceRange]);
 
   const { isFavorite, toggleFavorite } = useFavorites();
   const filterContainerRef = useRef(null);
@@ -132,6 +237,16 @@ function TourListPage() {
         setCategories(data);
       })
       .catch((err) => console.warn('Lỗi lấy categories:', err));
+
+    tourAPI.getPriceBounds()
+      .then((res) => {
+        const ceiling = Number(res.data?.slider_max);
+        if (Number.isFinite(ceiling) && ceiling > 0) {
+          setPriceMax(ceiling);
+          setDraftPriceRange((prev) => [Math.min(prev[0], ceiling), ceiling]);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // 2. Đồng bộ URL searchParams với state bộ lọc khi URL thay đổi (VD: bấm điểm đến từ Trang chủ hoặc Back/Forward)
@@ -140,11 +255,17 @@ function TourListPage() {
     const search = searchParams.get('search') || '';
     const cat = searchParams.get('category');
     const isSale = searchParams.get('on_sale') === 'true' || searchParams.get('sale') === 'true';
+    const minP = Number(searchParams.get('min_price'));
+    const maxP = Number(searchParams.get('max_price'));
 
     setSelectedCity(dest);
     setSearchKeyword(search);
     setOnlySale(isSale);
     setSelectedCategories(cat ? [cat] : []);
+    setAppliedPriceRange({
+      min: Number.isFinite(minP) && minP > 0 ? minP : null,
+      max: Number.isFinite(maxP) && maxP > 0 ? maxP : null,
+    });
     window.scrollTo(0, 0);
   }, [searchParams]);
 
@@ -188,15 +309,23 @@ function TourListPage() {
       params.categories = selectedCategories.join(',');
     }
 
-    // Sắp xếp
+    // Sắp xếp theo giá bán thực tế (sau giảm giá)
     if (sortBy === 'price_asc') {
-      params.ordering = 'price_adult';
+      params.ordering = 'effective_price';
     } else if (sortBy === 'price_desc') {
-      params.ordering = '-price_adult';
+      params.ordering = '-effective_price';
     } else if (sortBy === 'rating_desc') {
       params.ordering = '-rating';
     } else if (sortBy === 'participants') {
       params.ordering = '-review_count';
+    }
+
+    // Lọc theo khoảng giá thực tế (sau giảm giá)
+    if (appliedPriceRange.min !== null) {
+      params.min_price = appliedPriceRange.min;
+    }
+    if (appliedPriceRange.max !== null) {
+      params.max_price = appliedPriceRange.max;
     }
 
     // Lọc tour đang giảm giá
@@ -222,7 +351,7 @@ function TourListPage() {
     return () => {
       isMounted = false;
     };
-  }, [currentPage, selectedCity, selectedCategories, sortBy, searchKeyword, selectedDateRange, onlySale, destinations, categories]);
+  }, [currentPage, selectedCity, selectedCategories, sortBy, searchKeyword, selectedDateRange, onlySale, appliedPriceRange, destinations, categories]);
 
 
 
@@ -231,6 +360,8 @@ function TourListPage() {
     setSelectedCity('');
     setSelectedCategories([]);
     setSelectedDateRange({ startDate: null, endDate: null });
+    setAppliedPriceRange({ min: null, max: null });
+    setDraftPriceRange([0, priceMax]);
     setSortBy('most_relevant');
     setSearchKeyword('');
     setOnlySale(false);
@@ -278,6 +409,15 @@ function TourListPage() {
       return formatDisplayDate(selectedDateRange.startDate);
     }
     return `${formatDisplayDate(selectedDateRange.startDate)} - ${formatDisplayDate(selectedDateRange.endDate)}`;
+  };
+
+  // Tên khoảng giá hiển thị trên nút dropdown
+  const getPriceButtonLabel = () => {
+    const { min, max } = appliedPriceRange;
+    if (min === null && max === null) return 'Mức giá';
+    if (min === null && max !== null) return `Dưới ${formatCompactPrice(max)}`;
+    if (min !== null && max === null) return `Từ ${formatCompactPrice(min)}`;
+    return `${formatCompactPrice(min)} – ${formatCompactPrice(max)}`;
   };
 
   // Tên tiêu chí sắp xếp hiện tại
@@ -444,6 +584,169 @@ function TourListPage() {
               )}
             </div>
 
+            {/* 2b. Nút Dropdown Mức giá */}
+            <div className="filter-dropdown-wrapper" style={{ flexShrink: 0 }}>
+              <button
+                type="button"
+                className={`filter-btn ${hasPriceFilter ? 'active' : ''} ${activeDropdown === 'price' ? 'open' : ''}`}
+                onClick={togglePriceDropdown}
+              >
+                <span className="text">{getPriceButtonLabel()}</span>
+                {hasPriceFilter ? (
+                  <span
+                    className="filter-btn-clear"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setAppliedPriceRange({ min: null, max: null });
+                      setDraftPriceRange([0, priceMax]);
+                      setCurrentPage(1);
+                    }}
+                    title="Bỏ lọc giá"
+                  >
+                    ✕
+                  </span>
+                ) : (
+                  <span className="icon">
+                    <svg width="12" height="12" viewBox="0 0 48 48" fill="none">
+                      <path d="M22.54 31.44L10.58 18.68C9.98 18.05 10.43 17 11.31 17L36.69 17C37.57 17 38.02 18.05 37.42 18.68L25.46 31.44C24.67 32.29 23.33 32.29 22.54 31.44Z" fill="currentColor" stroke="currentColor" strokeWidth="2"></path>
+                    </svg>
+                  </span>
+                )}
+              </button>
+
+              {activeDropdown === 'price' && (
+                <div className="dropdown-menu price-dropdown-menu">
+                  <div className="price-dropdown-title">Chọn nhanh mức giá</div>
+                  <div className="price-preset-grid">
+                    {PRICE_PRESETS.map((preset) => {
+                      const active = isPresetActive(
+                        preset,
+                        appliedPriceRange.min ?? 0,
+                        appliedPriceRange.max ?? priceMax
+                      );
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className={`filter-pill price-preset-pill${active ? ' active' : ''}`}
+                          onClick={() => applyPricePreset(preset, true)}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div className="price-dropdown-divider" />
+                  <div className="price-dropdown-title">Hoặc nhập khoảng giá (VNĐ)</div>
+
+                  <div className="price-inputs-row">
+                    <div className="price-input-box">
+                      <label>Từ</label>
+                      <div className="price-input-field">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={formatPriceInput(draftPriceRange[0])}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/\D/g, '');
+                            const num = digits ? Math.min(priceMax, Number(digits)) : 0;
+                            setDraftPriceRange([num, draftPriceRange[1]]);
+                          }}
+                          placeholder="0"
+                        />
+                        <span>₫</span>
+                      </div>
+                    </div>
+                    <span className="price-input-sep">–</span>
+                    <div className="price-input-box">
+                      <label>Đến</label>
+                      <div className="price-input-field">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={formatPriceInput(draftPriceRange[1])}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/\D/g, '');
+                            const num = digits ? Math.min(priceMax, Number(digits)) : 0;
+                            setDraftPriceRange([draftPriceRange[0], num]);
+                          }}
+                          placeholder={formatPriceInput(priceMax)}
+                        />
+                        <span>₫</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="filter-panel__price-slider-wrapper">
+                    <div className="filter-panel__range-track"></div>
+                    <div
+                      className="filter-panel__range-track-fill"
+                      style={{
+                        left: `${(Math.min(draftPriceRange[0], draftPriceRange[1]) / priceMax) * 100}%`,
+                        right: `${100 - (Math.max(draftPriceRange[0], draftPriceRange[1]) / priceMax) * 100}%`,
+                      }}
+                    ></div>
+                    <input
+                      type="range"
+                      min="0"
+                      max={priceMax}
+                      step={PRICE_STEP}
+                      value={Math.min(draftPriceRange[0], draftPriceRange[1])}
+                      style={{ zIndex: draftPriceRange[0] >= priceMax - PRICE_STEP ? 5 : 3 }}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setDraftPriceRange([Math.min(v, draftPriceRange[1]), draftPriceRange[1]]);
+                      }}
+                      className="filter-panel__range-input"
+                    />
+                    <input
+                      type="range"
+                      min="0"
+                      max={priceMax}
+                      step={PRICE_STEP}
+                      value={Math.max(draftPriceRange[0], draftPriceRange[1])}
+                      style={{ zIndex: 4 }}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setDraftPriceRange([draftPriceRange[0], Math.max(v, draftPriceRange[0])]);
+                      }}
+                      className="filter-panel__range-input"
+                    />
+                  </div>
+                  <div className="filter-panel__price-bounds">
+                    <span>₫ 0</span>
+                    <span>₫ {priceMax.toLocaleString('vi-VN')}</span>
+                  </div>
+
+                  <div className="price-dropdown-actions">
+                    <button
+                      type="button"
+                      className="price-dropdown-reset"
+                      onClick={() => {
+                        setAppliedPriceRange({ min: null, max: null });
+                        setDraftPriceRange([0, priceMax]);
+                        setCurrentPage(1);
+                        setActiveDropdown(null);
+                      }}
+                    >
+                      Đặt lại
+                    </button>
+                    <button
+                      type="button"
+                      className="price-dropdown-apply"
+                      onClick={() => {
+                        commitDraftPrice(draftPriceRange[0], draftPriceRange[1]);
+                        setActiveDropdown(null);
+                      }}
+                    >
+                      Áp dụng
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div className="filter-divider" style={{ flexShrink: 0 }}></div>
 
             {/* Nút lọc nhanh Tour Giảm Giá */}
@@ -519,7 +822,7 @@ function TourListPage() {
             {/* 4. Nút icon Lọc (Filter icon button) */}
             <button
               type="button"
-              className={`filter-icon-btn${(selectedCategories.length > 0 || guideLanguage.length > 0) ? ' has-filter' : ''}`}
+              className={`filter-icon-btn${(selectedCategories.length > 0 || hasPriceFilter) ? ' has-filter' : ''}`}
               onClick={openFilterPanel}
               aria-label="Lọc"
               title="Lọc nâng cao"
@@ -536,7 +839,7 @@ function TourListPage() {
                 <path d="M39 10L43.25 10" stroke="currentColor" strokeWidth="3.6" strokeLinecap="round"></path>
                 <path d="M39 38L43.25 38" stroke="currentColor" strokeWidth="3.6" strokeLinecap="round"></path>
               </svg>
-              {(selectedCategories.length > 0 || guideLanguage.length > 0) && (
+              {(selectedCategories.length > 0 || hasPriceFilter) && (
                 <span className="filter-icon-dot"></span>
               )}
             </button>
@@ -549,7 +852,7 @@ function TourListPage() {
             <div className="filter-panel" onClick={(e) => e.stopPropagation()}>
               {/* Header */}
               <div className="filter-panel__header">
-                <h2 className="filter-panel__title">Lọc</h2>
+                <h2 className="filter-panel__title">Lọc nâng cao</h2>
                 <button className="filter-panel__close" onClick={() => setFilterPanelOpen(false)} aria-label="Đóng">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
                     <line x1="18" y1="6" x2="6" y2="18"></line>
@@ -560,20 +863,6 @@ function TourListPage() {
 
               {/* Body - Scrollable */}
               <div className="filter-panel__body">
-                {/* Danh mục chính */}
-                <div className="filter-panel__section">
-                  <h3 className="filter-panel__section-title">Danh mục chính</h3>
-                  <div className="filter-panel__pills">
-                    {[{ slug: 'tour-trai-nghiem', label: 'Tour & Trải nghiệm' }, { slug: 've-tham-quan', label: 'Vé tham quan' }].map(item => (
-                      <button key={item.slug} type="button"
-                        className={`filter-pill${panelCategories.includes(item.slug) ? ' active' : ''}`}
-                        onClick={() => setPanelCategories(prev => prev.includes(item.slug) ? prev.filter(s => s !== item.slug) : [...prev, item.slug])}>
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
                 {/* Danh mục */}
                 <div className="filter-panel__section">
                   <h3 className="filter-panel__section-title">Danh mục</h3>
@@ -588,49 +877,111 @@ function TourListPage() {
                   </div>
                 </div>
 
-                {/* Ngôn ngữ hướng dẫn */}
-                <div className="filter-panel__section">
-                  <h3 className="filter-panel__section-title">Ngôn ngữ hướng dẫn</h3>
-                  <div className="filter-panel__pills">
-                    {[{ id: 'vi', label: 'Hướng dẫn tiếng Việt' }, { id: 'en', label: 'Hướng dẫn tiếng Anh' }, { id: 'ja', label: 'Hướng dẫn tiếng Nhật' }, { id: 'ko', label: 'Hướng dẫn tiếng Hàn' }].map(lang => (
-                      <button key={lang.id} type="button"
-                        className={`filter-pill${guideLanguage.includes(lang.id) ? ' active' : ''}`}
-                        onClick={() => setGuideLanguage(prev => prev.includes(lang.id) ? prev.filter(l => l !== lang.id) : [...prev, lang.id])}>
-                        {lang.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
                 {/* Giá */}
                 <div className="filter-panel__section">
-                  <h3 className="filter-panel__section-title">Giá</h3>
-                  <div className="filter-panel__price-label">
-                    <span>₫ {priceRange[0].toLocaleString('vi-VN')}</span>
-                    <span>₫ {priceRange[1].toLocaleString('vi-VN')}</span>
+                  <h3 className="filter-panel__section-title">Khoảng giá (tính theo giá bán thực tế)</h3>
+                  <div className="filter-panel__pills" style={{ marginBottom: '1rem' }}>
+                    {PRICE_PRESETS.map((preset) => {
+                      const active = isPresetActive(preset, draftPriceRange[0], draftPriceRange[1]);
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className={`filter-pill${active ? ' active' : ''}`}
+                          onClick={() => setDraftPriceRange([preset.min ?? 0, preset.max ?? priceMax])}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
                   </div>
+
+                  <div className="price-inputs-row" style={{ marginBottom: '1rem' }}>
+                    <div className="price-input-box">
+                      <label>Giá từ</label>
+                      <div className="price-input-field">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={formatPriceInput(draftPriceRange[0])}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/\D/g, '');
+                            const num = digits ? Math.min(priceMax, Number(digits)) : 0;
+                            setDraftPriceRange([num, draftPriceRange[1]]);
+                          }}
+                          placeholder="0"
+                        />
+                        <span>₫</span>
+                      </div>
+                    </div>
+                    <span className="price-input-sep">–</span>
+                    <div className="price-input-box">
+                      <label>Đến</label>
+                      <div className="price-input-field">
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          value={formatPriceInput(draftPriceRange[1])}
+                          onChange={(e) => {
+                            const digits = e.target.value.replace(/\D/g, '');
+                            const num = digits ? Math.min(priceMax, Number(digits)) : 0;
+                            setDraftPriceRange([draftPriceRange[0], num]);
+                          }}
+                          placeholder={formatPriceInput(priceMax)}
+                        />
+                        <span>₫</span>
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="filter-panel__price-slider-wrapper">
                     <div className="filter-panel__range-track"></div>
-                    <div className="filter-panel__range-track-fill" style={{ left: `${(priceRange[0] / PRICE_MAX) * 100}%`, right: `${100 - (priceRange[1] / PRICE_MAX) * 100}%` }}></div>
-                    <input type="range" min="0" max={PRICE_MAX} step="100000" value={priceRange[0]}
-                      onChange={(e) => { const v = Number(e.target.value); if (v < priceRange[1]) setPriceRange([v, priceRange[1]]); }}
-                      className="filter-panel__range-input" />
-                    <input type="range" min="0" max={PRICE_MAX} step="100000" value={priceRange[1]}
-                      onChange={(e) => { const v = Number(e.target.value); if (v > priceRange[0]) setPriceRange([priceRange[0], v]); }}
-                      className="filter-panel__range-input" />
+                    <div
+                      className="filter-panel__range-track-fill"
+                      style={{
+                        left: `${(Math.min(draftPriceRange[0], draftPriceRange[1]) / priceMax) * 100}%`,
+                        right: `${100 - (Math.max(draftPriceRange[0], draftPriceRange[1]) / priceMax) * 100}%`,
+                      }}
+                    ></div>
+                    <input
+                      type="range"
+                      min="0"
+                      max={priceMax}
+                      step={PRICE_STEP}
+                      value={Math.min(draftPriceRange[0], draftPriceRange[1])}
+                      style={{ zIndex: draftPriceRange[0] >= priceMax - PRICE_STEP ? 5 : 3 }}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setDraftPriceRange([Math.min(v, draftPriceRange[1]), draftPriceRange[1]]);
+                      }}
+                      className="filter-panel__range-input"
+                    />
+                    <input
+                      type="range"
+                      min="0"
+                      max={priceMax}
+                      step={PRICE_STEP}
+                      value={Math.max(draftPriceRange[0], draftPriceRange[1])}
+                      style={{ zIndex: 4 }}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        setDraftPriceRange([draftPriceRange[0], Math.max(v, draftPriceRange[0])]);
+                      }}
+                      className="filter-panel__range-input"
+                    />
                   </div>
                   <div className="filter-panel__price-bounds">
                     <span>₫ 0</span>
-                    <span>₫ {PRICE_MAX.toLocaleString('vi-VN')}</span>
+                    <span>₫ {priceMax.toLocaleString('vi-VN')}</span>
                   </div>
                 </div>
               </div>
 
               {/* Footer */}
               <div className="filter-panel__footer">
-                <button type="button" className="filter-panel__clear" onClick={clearFilterPanel}>Xóa</button>
+                <button type="button" className="filter-panel__clear" onClick={clearFilterPanel}>Đặt lại</button>
                 <button type="button" className="filter-panel__apply" onClick={applyFilterPanel}>
-                  Hiển {totalCount > 0 ? `${totalCount.toLocaleString()}+` : ''} kết quả
+                  Áp dụng bộ lọc
                 </button>
               </div>
             </div>

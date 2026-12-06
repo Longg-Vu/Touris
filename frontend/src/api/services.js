@@ -13,6 +13,7 @@ export const authAPI = {
 // ==================== TOURS (Public) ====================
 export const tourAPI = {
   getAll: (params) => api.get('/tours/tours/', { params }),
+  getPriceBounds: () => api.get('/tours/tours/price-bounds/'),
   getById: (id) => api.get(`/tours/tours/${id}/`),
   getByIds: (ids) => api.post('/tours/tours/by-ids/', { ids }),
   getAvailability: (id, date) => api.get(`/tours/tours/${id}/availability/`, { params: { date } }),

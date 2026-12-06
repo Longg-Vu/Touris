@@ -10,12 +10,12 @@ function Footer() {
           <Link to="/" className="footer-brand-logo">🌍 Tourism</Link>
           <p className="footer-brand-desc">
             Nền tảng đặt tour và vé tham quan trực tuyến thông minh tại Việt Nam.
-            Tích hợp thanh toán tự động VietQR Napas247 và tư vấn trực tuyến Hybrid AI & Hướng dẫn viên 24/7.
+            Tích hợp thanh toán trực tuyến qua cổng VNPay (HMAC-SHA512) và tư vấn trực tuyến kết hợp Hướng dẫn viên 24/7.
           </p>
           <div className="footer-payment-badges">
-            <span className="payment-pill">💳 VietQR</span>
-            <span className="payment-pill">🏦 Napas 247</span>
-            <span className="payment-pill">🛡️ MB Bank</span>
+            <span className="payment-pill">💳 VNPay</span>
+            <span className="payment-pill">💵 Tiền mặt tại văn phòng</span>
+            <span className="payment-pill">🔒 Bảo mật HMAC-SHA512</span>
           </div>
         </div>
 

@@ -90,17 +90,17 @@ export default function AuthModal({ defaultTab = 'login' }) {
     setGlobalError('');
     setFieldErrors({});
 
-    const cleanFirst = regForm.first_name.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s+/g, ' ').trim();
-    const cleanLast = regForm.last_name.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s+/g, ' ').trim();
+    const cleanFirst = regForm.first_name.normalize('NFC').replace(/\s+/g, ' ').trim();
+    const cleanLast = regForm.last_name.normalize('NFC').replace(/\s+/g, ' ').trim();
     const cleanUsername = regForm.username.trim();
     const cleanEmail = regForm.email.trim().toLowerCase();
     const cleanPhone = regForm.phone.replace(/[^\d+]/g, '');
 
     const clientErrors = {};
-    if (!cleanFirst || cleanFirst.length < 2 || cleanFirst.length > 50 || !/^[\p{L}\p{M}\s]+$/u.test(cleanFirst)) {
+    if (!cleanFirst || cleanFirst.length < 2 || cleanFirst.length > 50 || !/^[\p{L}\p{M}\s]+$/u.test(cleanFirst) || !/\p{L}/u.test(cleanFirst)) {
       clientErrors.first_name = 'Họ phải từ 2–50 ký tự, chỉ gồm chữ cái và khoảng trắng.';
     }
-    if (cleanLast && (cleanLast.length > 50 || !/^[\p{L}\p{M}\s]+$/u.test(cleanLast))) {
+    if (cleanLast && (cleanLast.length > 50 || !/^[\p{L}\p{M}\s]+$/u.test(cleanLast) || !/\p{L}/u.test(cleanLast))) {
       clientErrors.last_name = 'Tên tối đa 50 ký tự, chỉ gồm chữ cái và khoảng trắng.';
     }
     if (!cleanUsername || cleanUsername.length < 3 || !/^[a-zA-Z0-9_.+-]+$/.test(cleanUsername)) {
@@ -401,8 +401,7 @@ export default function AuthModal({ defaultTab = 'login' }) {
                         maxLength={50}
                         value={regForm.first_name}
                         onChange={e => {
-                          const v = e.target.value.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s{2,}/g, ' ');
-                          setRegForm(f => ({ ...f, first_name: v }));
+                          setRegForm(f => ({ ...f, first_name: e.target.value }));
                           if (fieldErrors.first_name) setFieldErrors(fe => ({ ...fe, first_name: '' }));
                         }}
                         className={fieldErrors.first_name ? 'error' : ''}
@@ -420,8 +419,7 @@ export default function AuthModal({ defaultTab = 'login' }) {
                         maxLength={50}
                         value={regForm.last_name}
                         onChange={e => {
-                          const v = e.target.value.replace(/[^\p{L}\p{M}\s]/gu, '').replace(/\s{2,}/g, ' ');
-                          setRegForm(f => ({ ...f, last_name: v }));
+                          setRegForm(f => ({ ...f, last_name: e.target.value }));
                           if (fieldErrors.last_name) setFieldErrors(fe => ({ ...fe, last_name: '' }));
                         }}
                         className={fieldErrors.last_name ? 'error' : ''}
