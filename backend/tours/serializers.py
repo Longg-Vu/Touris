@@ -76,6 +76,7 @@ class TourListSerializer(serializers.ModelSerializer):
             'is_featured',
             'is_priority_sale',
             'sale_percent',
+            'sale_target_date',
         ]
 
 
@@ -131,6 +132,7 @@ class TourDetailSerializer(serializers.ModelSerializer):
             'is_featured',
             'is_priority_sale',
             'sale_percent',
+            'sale_target_date',
             'created_at',
             'updated_at',
         ]
@@ -163,7 +165,11 @@ class AdminTourSerializer(serializers.ModelSerializer):
     last_completed_date_display = serializers.SerializerMethodField(read_only=True)
     completed_customer_names    = serializers.SerializerMethodField(read_only=True)
     completed_customers_more    = serializers.SerializerMethodField(read_only=True)
-    sale_price              = serializers.SerializerMethodField(read_only=True)
+    sale_price                  = serializers.SerializerMethodField(read_only=True)
+    sale_target_date_display    = serializers.SerializerMethodField(read_only=True)
+
+    def get_sale_target_date_display(self, obj):
+        return obj.sale_target_date.strftime('%d/%m/%Y') if obj.sale_target_date else None
 
     def get_sale_price(self, obj):
         if (obj.is_priority_sale or (obj.sale_percent or 0) > 0) and (obj.sale_percent or 0) > 0:
@@ -214,6 +220,8 @@ class AdminTourSerializer(serializers.ModelSerializer):
             'is_active',
             'is_priority_sale',
             'sale_percent',
+            'sale_target_date',
+            'sale_target_date_display',
             'last_sale_alert_at',
             'created_at',
             'updated_at',
@@ -250,6 +258,8 @@ class AdminTourSerializer(serializers.ModelSerializer):
                     attrs['promo'] = f'Giảm {sale_pct}%'
             elif sale_pct == 0 and 'is_priority_sale' not in attrs:
                 attrs['is_priority_sale'] = False
+                attrs['sale_target_date'] = None
+                attrs['last_sale_alert_at'] = None
         return attrs
 
     def get_guide_name(self, obj):

@@ -137,6 +137,7 @@ class Tour(models.Model):
     is_active = models.BooleanField(default=True, verbose_name='Hiển thị')
     is_priority_sale = models.BooleanField(default=False, verbose_name='Cần đẩy Sale gấp')
     sale_percent = models.PositiveSmallIntegerField(default=0, verbose_name='% Giảm giá Sale (0-100)')
+    sale_target_date = models.DateField(null=True, blank=True, verbose_name='Ngày mục tiêu / Hết hạn Sale')
     last_sale_alert_at = models.DateTimeField(null=True, blank=True, verbose_name='Thời điểm gửi cảnh báo Sale')
     
     # Thời gian tạo/cập nhật
@@ -164,15 +165,18 @@ class SaleAlert(models.Model):
     """
     Bảng thông báo / cảnh báo hiển thị trên Chuông Header cho Admin & HDV:
     - sale_shortage: HDV báo thiếu khách, cần đẩy Sale gấp
+    - sale_completed: Đoàn đã gom đủ khách, hệ thống tự động tắt Flash Sale / gỡ cờ ưu tiên
     - booking_cancelled: Khách hàng tự huỷ đơn (chưa thanh toán)
     - refund_required: Khách hàng huỷ đơn đã thanh toán, cần Admin xử lý hoàn tiền
     """
     TYPE_SALE_SHORTAGE     = 'sale_shortage'
+    TYPE_SALE_COMPLETED    = 'sale_completed'
     TYPE_BOOKING_CANCELLED = 'booking_cancelled'
     TYPE_REFUND_REQUIRED   = 'refund_required'
 
     ALERT_TYPE_CHOICES = [
         (TYPE_SALE_SHORTAGE,     'Báo Sale gom khách'),
+        (TYPE_SALE_COMPLETED,    'Đã gom đủ khách'),
         (TYPE_BOOKING_CANCELLED, 'Khách huỷ đơn'),
         (TYPE_REFUND_REQUIRED,   'Cần hoàn tiền'),
     ]

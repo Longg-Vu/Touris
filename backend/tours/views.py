@@ -132,6 +132,8 @@ class TourViewSet(viewsets.ReadOnlyModelViewSet):
         select_related: JOIN bảng category và destination trong 1 câu SQL
         (thay vì N+1 queries riêng lẻ - tối ưu hiệu năng)
         """
+        from bookings.services import sync_expired_or_filled_sales
+        sync_expired_or_filled_sales()
         return Tour.objects.filter(
             is_active=True
         ).select_related('category', 'destination', 'guide')
@@ -246,6 +248,9 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         Admin: thấy tất cả tour.
         Staff: chỉ thấy tour do mình phụ trách (guide=request.user).
         """
+        from bookings.services import sync_expired_or_filled_sales
+        sync_expired_or_filled_sales()
+
         qs = Tour.objects.select_related('category', 'destination', 'guide').prefetch_related('bookings').order_by('-created_at')
 
         user = self.request.user
@@ -406,8 +411,9 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         - Đếm số tour theo từng tab (this_month, next_month, completed, all)
         """
         from bookings.models import Booking
-        from bookings.services import auto_complete_past_bookings
+        from bookings.services import auto_complete_past_bookings, sync_expired_or_filled_sales
         auto_complete_past_bookings()
+        sync_expired_or_filled_sales()
 
         user = request.user
         today = timezone.localdate()
@@ -505,10 +511,16 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         Lấy chi tiết danh sách khách đặt & tiến độ đoàn theo TỪNG NGÀY KHỞI HÀNH (đợt đi),
         tách biệt hoàn toàn các đơn đã đi / quá khứ sang mục lịch sử để không cộng dồn sai.
         """
-        from bookings.services import auto_complete_past_bookings, get_upcoming_departures_summary
+        from bookings.services import (
+            auto_complete_past_bookings,
+            get_upcoming_departures_summary,
+            sync_expired_or_filled_sales,
+        )
         auto_complete_past_bookings()
 
         tour = self.get_object()
+        if sync_expired_or_filled_sales(tour_ids=[tour.id], force=True):
+            tour.refresh_from_db()
         summary = get_upcoming_departures_summary(tour)
         primary = summary['primary']
 
@@ -582,6 +594,8 @@ class AdminTourViewSet(viewsets.ModelViewSet):
                 'is_priority_sale': tour.is_priority_sale,
                 'sale_percent': tour.sale_percent,
                 'sale_price': tour.final_price,
+                'sale_target_date': tour.sale_target_date.isoformat() if tour.sale_target_date else None,
+                'sale_target_date_display': tour.sale_target_date.strftime('%d/%m/%Y') if tour.sale_target_date else None,
                 'last_sale_alert_at': tour.last_sale_alert_at.isoformat() if tour.last_sale_alert_at else None,
                 'last_sale_alert_display': last_alert_display,
             },
@@ -630,6 +644,7 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         HDV gửi cảnh báo phòng Sale gom khách cho một đợt khởi hành cụ thể (mặc định: đợt sắp tới gần nhất).
         Cập nhật tour thành cờ ưu tiên Sale và tạo record SaleAlert hiển thị trên Chuông Header.
         """
+        from datetime import datetime, timedelta
         from bookings.services import get_upcoming_departures_summary
 
         tour = self.get_object()
@@ -648,12 +663,19 @@ class AdminTourViewSet(viewsets.ModelViewSet):
             current_booked = chosen_dep['booked_guests']
             shortage = chosen_dep['remaining_needed']
             date_display = chosen_dep['date_display']
+            target_date_iso = chosen_dep['date']
         else:
             primary = summary['primary']
             target = primary['target_participants']
             current_booked = primary['booked_guests']
             shortage = primary['remaining_needed']
             date_display = primary['date_display']
+            target_date_iso = primary['date']
+
+        if target_date_iso:
+            sale_target_date = datetime.strptime(target_date_iso, '%Y-%m-%d').date()
+        else:
+            sale_target_date = timezone.localdate() + timedelta(days=7)
 
         now = timezone.now()
         local_now = timezone.localtime(now)
@@ -684,14 +706,17 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         )
 
         tour.is_priority_sale = True
+        tour.sale_target_date = sale_target_date
         tour.last_sale_alert_at = now
-        tour.save(update_fields=['is_priority_sale', 'last_sale_alert_at', 'updated_at'])
+        tour.save(update_fields=['is_priority_sale', 'sale_target_date', 'last_sale_alert_at', 'updated_at'])
 
         return Response({
             'success': True,
             'message': f"Đã gửi cảnh báo{date_suffix} đến phòng Sale lúc {local_now.strftime('%H:%M')}!",
             'last_sale_alert_at': now.isoformat(),
             'last_sale_alert_display': local_now.strftime('%H:%M %d/%m/%Y'),
+            'sale_target_date': sale_target_date.isoformat(),
+            'sale_target_date_display': sale_target_date.strftime('%d/%m/%Y'),
             'is_priority_sale': True,
             'alert': SaleAlertSerializer(alert).data,
         })
@@ -702,15 +727,19 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         POST /api/tours/admin/tours/{id}/clear-priority/
         Gỡ cờ ưu tiên Sale khi đoàn đã đủ khách hoặc đã xử lý xong.
         """
+        from bookings.services import clear_tour_sale_state
+
         tour = self.get_object()
-        tour.is_priority_sale = False
-        tour.sale_percent = 0
-        tour.save(update_fields=['is_priority_sale', 'sale_percent', 'updated_at'])
+        clear_tour_sale_state(tour)
         return Response({
             'success': True,
             'message': 'Đã gỡ cờ ưu tiên Sale.',
             'is_priority_sale': False,
             'sale_percent': 0,
+            'sale_target_date': None,
+            'sale_target_date_display': None,
+            'last_sale_alert_at': None,
+            'last_sale_alert_display': None,
         })
 
     @action(detail=True, methods=['post'], url_path='activate-sale')
@@ -718,8 +747,11 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         """
         POST /api/tours/admin/tours/{id}/activate-sale/
         Admin kích hoạt chương trình Flash Sale kích cầu chốt đoàn.
-        Nhận: { sale_percent: 20 }
+        Nhận: { sale_percent: 20, sale_target_date?: "YYYY-MM-DD" | "" }
         """
+        from datetime import datetime
+        from bookings.services import get_upcoming_departures_summary
+
         tour = self.get_object()
         raw_percent = request.data.get('sale_percent', 20)
         try:
@@ -729,11 +761,41 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         except (TypeError, ValueError):
             percent = 20
 
+        update_fields = ['is_priority_sale', 'sale_percent', 'sale_target_date', 'promo', 'updated_at']
+        if 'sale_target_date' in request.data:
+            raw_date = str(request.data.get('sale_target_date') or '').strip()
+            if raw_date:
+                try:
+                    parsed_date = datetime.strptime(raw_date, '%Y-%m-%d').date()
+                except ValueError:
+                    return Response(
+                        {'error': 'Ngày kết thúc Flash Sale không hợp lệ (định dạng YYYY-MM-DD).'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if parsed_date < timezone.localdate():
+                    return Response(
+                        {'error': 'Ngày kết thúc Flash Sale không được nằm trong quá khứ.'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                tour.sale_target_date = parsed_date
+            else:
+                # Admin chọn không giới hạn ngày -> tắt thủ công, đồng thời xoá dấu alert cũ để tránh tự dọn nhầm
+                tour.sale_target_date = None
+                tour.last_sale_alert_at = None
+                update_fields.append('last_sale_alert_at')
+        elif not tour.sale_target_date:
+            primary_date = get_upcoming_departures_summary(tour)['primary']['date']
+            if primary_date:
+                tour.sale_target_date = datetime.strptime(primary_date, '%Y-%m-%d').date()
+
         tour.is_priority_sale = True
         tour.sale_percent = percent
         if not tour.promo or 'Ưu đãi' in tour.promo or 'Giảm' in tour.promo:
             tour.promo = f"Ưu đãi chốt đoàn - Giảm {percent}%"
-        tour.save(update_fields=['is_priority_sale', 'sale_percent', 'promo', 'updated_at'])
+        tour.save(update_fields=update_fields)
+
+        target_display = tour.sale_target_date.strftime('%d/%m/%Y') if tour.sale_target_date else None
+        expiry_note = f" (tự tắt sau {target_display} hoặc khi đủ khách)" if target_display else ""
 
         return Response({
             'success': True,
@@ -742,8 +804,10 @@ class AdminTourViewSet(viewsets.ModelViewSet):
             'sale_percent': tour.sale_percent,
             'price_adult': tour.price_adult,
             'sale_price': tour.final_price,
+            'sale_target_date': tour.sale_target_date.isoformat() if tour.sale_target_date else None,
+            'sale_target_date_display': target_display,
             'promo': tour.promo,
-            'message': f"Đã kích hoạt chương trình Flash Sale giảm {tour.sale_percent}% thành công!",
+            'message': f"Đã kích hoạt chương trình Flash Sale giảm {tour.sale_percent}%{expiry_note}!",
         })
 
     @action(detail=True, methods=['post'], url_path='deactivate-sale')
@@ -752,12 +816,10 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         POST /api/tours/admin/tours/{id}/deactivate-sale/
         Admin tắt Sale, khôi phục giá gốc cho tour.
         """
+        from bookings.services import clear_tour_sale_state
+
         tour = self.get_object()
-        tour.is_priority_sale = False
-        tour.sale_percent = 0
-        if tour.promo and ('Ưu đãi chốt đoàn' in tour.promo or 'Giảm' in tour.promo):
-            tour.promo = ''
-        tour.save(update_fields=['is_priority_sale', 'sale_percent', 'promo', 'updated_at'])
+        clear_tour_sale_state(tour)
 
         return Response({
             'success': True,
@@ -766,6 +828,10 @@ class AdminTourViewSet(viewsets.ModelViewSet):
             'sale_percent': 0,
             'price_adult': tour.price_adult,
             'sale_price': tour.price_adult,
+            'sale_target_date': None,
+            'sale_target_date_display': None,
+            'last_sale_alert_at': None,
+            'last_sale_alert_display': None,
             'promo': tour.promo,
             'message': "Đã tắt khuyến mãi Sale và khôi phục giá gốc.",
         })
@@ -776,15 +842,26 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         POST /api/tours/admin/tours/{id}/toggle-priority/
         Bật/tắt cờ ưu tiên đẩy Sale gấp trực tiếp cho tour.
         """
+        from datetime import datetime
+        from bookings.services import clear_tour_sale_state, get_upcoming_departures_summary
+
         tour = self.get_object()
-        tour.is_priority_sale = not tour.is_priority_sale
-        if tour.is_priority_sale and not tour.last_sale_alert_at:
-            tour.last_sale_alert_at = timezone.now()
-        tour.save(update_fields=['is_priority_sale', 'last_sale_alert_at', 'updated_at'])
+        if tour.is_priority_sale:
+            clear_tour_sale_state(tour)
+        else:
+            tour.is_priority_sale = True
+            if not tour.sale_target_date:
+                primary_date = get_upcoming_departures_summary(tour)['primary']['date']
+                if primary_date:
+                    tour.sale_target_date = datetime.strptime(primary_date, '%Y-%m-%d').date()
+            tour.save(update_fields=['is_priority_sale', 'sale_target_date', 'updated_at'])
+
         return Response({
             'id': tour.pk,
             'is_priority_sale': tour.is_priority_sale,
             'sale_percent': tour.sale_percent,
+            'sale_target_date': tour.sale_target_date.isoformat() if tour.sale_target_date else None,
+            'sale_target_date_display': tour.sale_target_date.strftime('%d/%m/%Y') if tour.sale_target_date else None,
             'message': f"Tour đã {'gắn cờ cần Sale gấp' if tour.is_priority_sale else 'gỡ cờ ưu tiên Sale'}.",
         })
 
@@ -800,6 +877,9 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         GET /api/tours/admin/tours/notifications/
         Lấy danh sách thông báo trên Chuông Header (Admin thấy toàn bộ; HDV thấy tour mình phụ trách).
         """
+        from bookings.services import sync_expired_or_filled_sales
+        sync_expired_or_filled_sales()
+
         base_qs = self._scoped_alerts_qs(request.user)
         alerts = base_qs.order_by('-created_at')[:30]
         unread_count = base_qs.filter(is_read=False).count()

@@ -641,7 +641,9 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
   const [copied, setCopied]           = useState(false);
   const [alerting, setAlerting]       = useState(false);
   const [salePercent, setSalePercent] = useState(20);
+  const [saleEndDate, setSaleEndDate] = useState('');
   const [selectedTab, setSelectedTab] = useState(defaultTab);
+  const todayIso = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
   useEffect(() => {
     if (!tourId) return;
@@ -660,6 +662,7 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
         if (res.data?.tour?.sale_percent > 0) {
           setSalePercent(res.data.tour.sale_percent);
         }
+        setSaleEndDate(res.data?.tour?.sale_target_date || deps[0]?.date || '');
       })
       .catch(() => setError('Không thể tải tiến độ đoàn và danh sách khách.'))
       .finally(() => setLoading(false));
@@ -708,10 +711,15 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
         tour: {
           ...prev.tour,
           is_priority_sale: true,
+          sale_target_date: res.data.sale_target_date || null,
+          sale_target_date_display: res.data.sale_target_date_display || null,
           last_sale_alert_at: res.data.last_sale_alert_at,
           last_sale_alert_display: res.data.last_sale_alert_display,
         }
       }));
+      if (res.data.sale_target_date) {
+        setSaleEndDate(res.data.sale_target_date);
+      }
       onShowToast?.(res.data.message || '🚨 Đã gửi cảnh báo đến phòng Sale thành công!');
       onAlertSent?.();
     } catch {
@@ -724,8 +732,9 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
   const handleActivateSale = async () => {
     if (!tourId || alerting) return;
     setAlerting(true);
+    setError('');
     try {
-      const res = await adminTourAPI.activateSale(tourId, salePercent);
+      const res = await adminTourAPI.activateSale(tourId, salePercent, saleEndDate);
       playDingSound();
       setData((prev) => ({
         ...prev,
@@ -734,12 +743,15 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
           is_priority_sale: true,
           sale_percent: res.data.sale_percent,
           sale_price: res.data.sale_price,
+          sale_target_date: res.data.sale_target_date || null,
+          sale_target_date_display: res.data.sale_target_date_display || null,
         }
       }));
+      setSaleEndDate(res.data.sale_target_date || '');
       onShowToast?.(res.data.message || `⚡ Đã kích hoạt Flash Sale giảm ${res.data.sale_percent}% ngoài Website!`);
       onAlertSent?.();
-    } catch {
-      setError('Không thể kích hoạt Sale. Vui lòng thử lại.');
+    } catch (err) {
+      setError(err?.response?.data?.error || 'Không thể kích hoạt Sale. Vui lòng thử lại.');
     } finally {
       setAlerting(false);
     }
@@ -748,6 +760,7 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
   const handleDeactivateSale = async () => {
     if (!tourId || alerting) return;
     setAlerting(true);
+    setError('');
     try {
       const res = await adminTourAPI.deactivateSale(tourId);
       setData((prev) => ({
@@ -757,8 +770,13 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
           is_priority_sale: false,
           sale_percent: 0,
           sale_price: prev.tour.price_adult,
+          sale_target_date: null,
+          sale_target_date_display: null,
+          last_sale_alert_at: null,
+          last_sale_alert_display: null,
         }
       }));
+      setSaleEndDate(activeDep?.date || '');
       onShowToast?.(res.data.message || '✅ Đã tắt Sale và khôi phục giá gốc.');
       onAlertSent?.();
     } catch {
@@ -771,6 +789,7 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
   const handleClearPriority = async () => {
     if (!tourId || alerting) return;
     setAlerting(true);
+    setError('');
     try {
       await adminTourAPI.clearPrioritySale(tourId);
       setData((prev) => ({
@@ -779,8 +798,13 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
           ...prev.tour,
           is_priority_sale: false,
           sale_percent: 0,
+          sale_target_date: null,
+          sale_target_date_display: null,
+          last_sale_alert_at: null,
+          last_sale_alert_display: null,
         }
       }));
+      setSaleEndDate(activeDep?.date || '');
       onShowToast?.('✅ Đã gỡ cờ ưu tiên Sale cho đoàn này.');
       onAlertSent?.();
     } catch {
@@ -824,7 +848,12 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
                       key={dep.date}
                       type="button"
                       className={`atm-dep-tab ${isActive ? 'active' : ''}`}
-                      onClick={() => setSelectedTab(dep.date)}
+                      onClick={() => {
+                        setSelectedTab(dep.date);
+                        if (!data?.tour?.sale_target_date) {
+                          setSaleEndDate(dep.date);
+                        }
+                      }}
                     >
                       <span>📅 {dep.date_display}</span>
                       <span className={`atm-dep-tab-badge ${dep.has_shortage ? 'shortage' : 'full'}`}>
@@ -979,6 +1008,11 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
                           >
                             {copied ? '✅ Đã copy tin nhắn!' : '📋 Copy tin nhắn Zalo/Telegram'}
                           </button>
+                          {data.tour.last_sale_alert_at && data.tour.sale_target_date_display && (
+                            <div style={{ width: '100%', fontSize: '0.76rem', color: '#0369a1', marginTop: 4 }}>
+                              ⏱️ Cảnh báo tự động đóng khi đoàn đủ <strong>{viewTarget} khách</strong> hoặc sau ngày <strong>{data.tour.sale_target_date_display}</strong>.
+                            </div>
+                          )}
                         </div>
                       ) : (
                         /* Admin Flash Sale Tool */
@@ -986,6 +1020,9 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
                           {data.tour.last_sale_alert_at && (
                             <div className="atm-admin-hdv-note">
                               📢 Hướng dẫn viên đã gửi đề xuất hỗ trợ gom khách lúc: <strong>{data.tour.last_sale_alert_display}</strong>
+                              {data.tour.sale_target_date_display && (
+                                <> · Đợt mục tiêu: <strong>{data.tour.sale_target_date_display}</strong></>
+                              )}
                             </div>
                           )}
 
@@ -1016,6 +1053,47 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
                               </div>
                             </div>
 
+                            {/* Chọn ngày tự động tắt Sale */}
+                            <div className="atm-sale-expiry-row">
+                              <div className="atm-sale-expiry-top">
+                                <span className="atm-sale-label">⏱️ Tự tắt Sale sau ngày:</span>
+                                <div className="atm-sale-expiry-controls">
+                                  <input
+                                    type="date"
+                                    className="atm-sale-date-input"
+                                    min={todayIso}
+                                    value={saleEndDate}
+                                    onChange={(e) => setSaleEndDate(e.target.value)}
+                                  />
+                                  {activeDep?.date && saleEndDate !== activeDep.date && (
+                                    <button
+                                      type="button"
+                                      className="atm-sale-date-chip"
+                                      onClick={() => setSaleEndDate(activeDep.date)}
+                                      title="Đặt theo ngày khởi hành của đợt đang chọn"
+                                    >
+                                      📅 Theo đợt {activeDep.date_short}
+                                    </button>
+                                  )}
+                                  {saleEndDate && (
+                                    <button
+                                      type="button"
+                                      className="atm-sale-date-chip clear"
+                                      onClick={() => setSaleEndDate('')}
+                                      title="Bỏ giới hạn ngày (chỉ tắt thủ công)"
+                                    >
+                                      ✕ Không giới hạn
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                              <div className="atm-sale-expiry-hint">
+                                {saleEndDate
+                                  ? `Hệ thống tự động tắt Flash Sale & khôi phục giá gốc ngay khi gom đủ ${viewTarget} khách hoặc sau ngày ${saleEndDate.split('-').reverse().join('/')}.`
+                                  : 'Không đặt hạn ngày: Flash Sale sẽ chạy liên tục cho đến khi Admin tự bấm tắt.'}
+                              </div>
+                            </div>
+
                             {/* Preview giá tiền */}
                             <div className="atm-sale-price-preview">
                               <div className="atm-spp-item">
@@ -1037,7 +1115,10 @@ function TourManifestModal({ tourId, defaultTab = 'upcoming', isAdmin, onClose, 
                             {data.tour.is_priority_sale && data.tour.sale_percent > 0 ? (
                               <div className="atm-sale-active-group">
                                 <span className="atm-sale-status-badge">
-                                  🔥 Đang Flash Sale {data.tour.sale_percent}% ngoài Public
+                                  🔥 Đang Flash Sale -{data.tour.sale_percent}%
+                                  {data.tour.sale_target_date_display
+                                    ? ` · Tự tắt sau ${data.tour.sale_target_date_display} hoặc khi đủ khách`
+                                    : ' · Tắt thủ công'}
                                 </span>
                                 <button
                                   type="button"
@@ -1547,8 +1628,16 @@ function AdminToursPage() {
                         <div className="atp-tour-name-wrap">
                           <span>{tour.name}</span>
                           {tour.is_priority_sale && (
-                            <span className="atp-priority-sale-pill" title="Tour đang được yêu cầu phòng Sale đẩy mạnh gom khách">
+                            <span
+                              className="atp-priority-sale-pill"
+                              title={
+                                tour.sale_target_date_display
+                                  ? `Tự động tắt sau ngày ${tour.sale_target_date_display} hoặc khi đủ ${tour.target_participants || 20} khách`
+                                  : 'Tour đang được yêu cầu phòng Sale đẩy mạnh gom khách'
+                              }
+                            >
                               {tour.sale_percent > 0 ? `⚡ Flash Sale -${tour.sale_percent}%` : '🚨 Cần Sale gấp'}
+                              {tour.sale_target_date_display ? ` · Hạn ${tour.sale_target_date_display.slice(0, 5)}` : ''}
                             </span>
                           )}
                         </div>

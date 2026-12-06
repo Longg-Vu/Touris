@@ -13,7 +13,7 @@ from collections import defaultdict
 from datetime import time as dt_time, timedelta
 
 from django.db import connection
-from django.db.models import F, Sum
+from django.db.models import F, Q, Sum
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
@@ -201,9 +201,10 @@ def expire_unpaid_bookings():
     return len(expired_ids)
 
 
-def get_booked_guests(tour, travel_date):
+def get_booked_guests(tour, travel_date, skip_expire=False):
     """Tổng số khách (người lớn + trẻ em) của các đơn chưa huỷ, đúng ngày `travel_date`."""
-    expire_unpaid_bookings()
+    if not skip_expire:
+        expire_unpaid_bookings()
     agg = (
         Booking.objects
         .filter(tour=tour, travel_date=travel_date)
@@ -303,6 +304,7 @@ def auto_complete_past_bookings(force=False, wait_for_emails=False):
         .values_list('id', flat=True)
     )
     if not ids:
+        sync_expired_or_filled_sales(force=True)
         return 0
 
     # Lọc lại theo status để tránh ghi đè nếu đơn vừa bị đổi trạng thái ở request khác
@@ -317,4 +319,164 @@ def auto_complete_past_bookings(force=False, wait_for_emails=False):
             _send_completion_emails(ids)
         else:
             threading.Thread(target=_send_completion_emails_in_thread, args=(ids,), daemon=True).start()
+
+    sync_expired_or_filled_sales(force=True)
     return updated
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 3. TỰ ĐỘNG ĐÓNG CẢNH BÁO SALE & TẮT FLASH SALE KHI QUÁ HẠN HOẶC ĐỦ KHÁCH
+# ─────────────────────────────────────────────────────────────────────────────
+_SALE_SYNC_INTERVAL_SECONDS = 60
+_sale_sync_lock = threading.Lock()
+_last_sale_sync = 0.0
+
+
+def clear_tour_sale_state(tour):
+    """
+    Tắt cờ ưu tiên đẩy Sale gấp, đặt sale_percent=0, xoá sale_target_date & last_sale_alert_at,
+    dọn nhãn promo tự sinh và đánh dấu đã đọc các cảnh báo thiếu khách (sale_shortage) chưa đọc.
+    """
+    from tours.models import SaleAlert
+
+    tour.is_priority_sale = False
+    tour.sale_percent = 0
+    tour.sale_target_date = None
+    tour.last_sale_alert_at = None
+    if tour.promo and ('Ưu đãi chốt đoàn' in tour.promo or 'Giảm' in tour.promo):
+        tour.promo = ''
+    tour.save(update_fields=[
+        'is_priority_sale',
+        'sale_percent',
+        'sale_target_date',
+        'last_sale_alert_at',
+        'promo',
+        'updated_at',
+    ])
+    SaleAlert.objects.filter(
+        tour=tour,
+        alert_type=SaleAlert.TYPE_SALE_SHORTAGE,
+        is_read=False,
+    ).update(is_read=True)
+
+
+def _create_sale_completed_alert(tour, target_date_display, booked, capacity, was_flash_sale, old_percent):
+    """Tạo thông báo xanh (sale_completed) trên Chuông Header cho Admin & HDV khi đoàn gom đủ khách."""
+    from tours.models import SaleAlert
+
+    recent_cutoff = timezone.now() - timedelta(minutes=2)
+    date_suffix = f" (Đợt {target_date_display})" if target_date_display else ""
+    title = f"✅ Đủ đoàn: {tour.name}{date_suffix}"
+    if SaleAlert.objects.filter(
+        tour=tour,
+        alert_type=SaleAlert.TYPE_SALE_COMPLETED,
+        title=title,
+        created_at__gte=recent_cutoff,
+    ).exists():
+        return None
+
+    sale_note = (
+        f"Hệ thống đã tự động tắt Flash Sale -{old_percent}% và khôi phục giá gốc."
+        if was_flash_sale
+        else "Hệ thống đã tự động gỡ cờ ưu tiên đẩy Sale gấp."
+    )
+    date_phrase = f" đợt khởi hành {target_date_display}" if target_date_display else ""
+    message = (
+        f"Tour \"{tour.name}\"{date_phrase} đã gom đủ {booked}/{capacity} khách.\n"
+        f"{sale_note}"
+    )
+    return SaleAlert.objects.create(
+        tour=tour,
+        sender=None,
+        alert_type=SaleAlert.TYPE_SALE_COMPLETED,
+        title=title,
+        message=message,
+        target_participants=capacity,
+        current_booked=booked,
+        shortage_count=0,
+    )
+
+
+def sync_expired_or_filled_sales(tour_ids=None, force=False):
+    """
+    Tự động kiểm tra và đóng các cờ ưu tiên Sale / Flash Sale đã hết hạn hoặc đã gom đủ khách:
+    1. Đã quá hạn / qua ngày khởi hành (sale_target_date < min_bookable_date):
+       -> Tự tắt is_priority_sale, sale_percent=0, sale_target_date=None, dọn promo & đóng alert thiếu khách.
+    2. Đợt mục tiêu đã gom đủ khách (booked >= target_participants):
+       -> Tự tắt Flash Sale / cờ ưu tiên + tạo thông báo xanh `sale_completed` cho Admin & HDV.
+    3. Dữ liệu cảnh báo cũ (legacy) có cảnh báo HDV (last_sale_alert_at != None) nhưng chưa có sale_target_date:
+       -> Nếu không còn đợt sắp đi nào (chuyến đã chạy xong) hoặc đợt gần nhất đã đủ khách -> tự tắt.
+    """
+    global _last_sale_sync
+    from tours.models import Tour
+
+    if tour_ids is None and not force:
+        now_mono = time.monotonic()
+        if (now_mono - _last_sale_sync) < _SALE_SYNC_INTERVAL_SECONDS:
+            return 0
+        with _sale_sync_lock:
+            if (time.monotonic() - _last_sale_sync) < _SALE_SYNC_INTERVAL_SECONDS:
+                return 0
+            _last_sale_sync = time.monotonic()
+
+    qs = Tour.objects.filter(Q(is_priority_sale=True) | Q(sale_percent__gt=0))
+    if tour_ids is not None:
+        qs = qs.filter(id__in=tour_ids)
+
+    tours = list(qs)
+    if not tours:
+        return 0
+
+    expire_unpaid_bookings()
+
+    closed_count = 0
+    for tour in tours:
+        min_date = get_min_bookable_date(tour)
+        capacity = get_tour_capacity(tour)
+        was_flash_sale = (tour.sale_percent or 0) > 0
+        old_percent = tour.sale_percent or 0
+
+        if tour.sale_target_date:
+            if tour.sale_target_date < min_date:
+                clear_tour_sale_state(tour)
+                closed_count += 1
+                continue
+
+            booked = get_booked_guests(tour, tour.sale_target_date, skip_expire=True)
+            if booked >= capacity:
+                target_date_display = tour.sale_target_date.strftime('%d/%m/%Y')
+                clear_tour_sale_state(tour)
+                _create_sale_completed_alert(
+                    tour=tour,
+                    target_date_display=target_date_display,
+                    booked=booked,
+                    capacity=capacity,
+                    was_flash_sale=was_flash_sale,
+                    old_percent=old_percent,
+                )
+                closed_count += 1
+                continue
+
+        elif tour.last_sale_alert_at is not None:
+            summary = get_upcoming_departures_summary(tour)
+            departures = summary['departures']
+            if not departures:
+                clear_tour_sale_state(tour)
+                closed_count += 1
+                continue
+
+            first_dep = departures[0]
+            if first_dep['booked_guests'] >= capacity:
+                clear_tour_sale_state(tour)
+                _create_sale_completed_alert(
+                    tour=tour,
+                    target_date_display=first_dep['date_display'],
+                    booked=first_dep['booked_guests'],
+                    capacity=capacity,
+                    was_flash_sale=was_flash_sale,
+                    old_percent=old_percent,
+                )
+                closed_count += 1
+                continue
+
+    return closed_count

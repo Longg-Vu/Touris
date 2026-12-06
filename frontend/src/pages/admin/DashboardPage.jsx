@@ -300,6 +300,16 @@ function DashboardPage() {
                             🕒 Báo Sale: <strong>{t.last_sale_alert_display}</strong>
                           </div>
                         )}
+                        {t.sale_percent > 0 && (
+                          <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#dc2626', marginTop: 2 }}>
+                            ⚡ Đang bật Flash Sale -{t.sale_percent}%
+                          </div>
+                        )}
+                        {t.sale_target_date_display && (
+                          <div style={{ fontSize: '0.73rem', color: '#0369a1', marginTop: 2 }}>
+                            ⏱️ Tự tắt khi đủ <strong>{t.target_participants} khách</strong> hoặc sau <strong>{t.sale_target_date_display}</strong>
+                          </div>
+                        )}
                       </div>
                     </div>
 

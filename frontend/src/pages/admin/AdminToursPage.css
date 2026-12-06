@@ -1186,6 +1186,79 @@
   color: #64748b;
 }
 
+.atm-sale-expiry-row {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px dashed #fdba74;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.atm-sale-expiry-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.atm-sale-expiry-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.atm-sale-date-input {
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1.5px solid #cbd5e1;
+  background: #ffffff;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #0f172a;
+  outline: none;
+}
+
+.atm-sale-date-input:focus {
+  border-color: #ea580c;
+}
+
+.atm-sale-date-chip {
+  padding: 4px 9px;
+  border-radius: 6px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  color: #1d4ed8;
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.atm-sale-date-chip:hover {
+  background: #dbeafe;
+}
+
+.atm-sale-date-chip.clear {
+  border-color: #cbd5e1;
+  background: #f8fafc;
+  color: #64748b;
+}
+
+.atm-sale-date-chip.clear:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+  color: #dc2626;
+}
+
+.atm-sale-expiry-hint {
+  font-size: 0.74rem;
+  color: #64748b;
+  line-height: 1.4;
+}
+
 .atm-sale-price-preview {
   display: flex;
   align-items: center;

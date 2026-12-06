@@ -31,7 +31,12 @@ from rest_framework.pagination import PageNumberPagination
 
 from accounts.permissions import IsStaffOrSuperUser
 from .models import Booking, ConsultationRequest, PaymentTransaction
-from .services import auto_complete_past_bookings, expire_unpaid_bookings, get_upcoming_departures_summary
+from .services import (
+    auto_complete_past_bookings,
+    expire_unpaid_bookings,
+    get_upcoming_departures_summary,
+    sync_expired_or_filled_sales,
+)
 from .vnpay import (
     build_vnpay_payment_url,
     generate_txn_ref,
@@ -625,6 +630,11 @@ class AdminBookingViewSet(viewsets.ReadOnlyModelViewSet):
                 order_info=f"Admin xac nhan thu tien mat don {booking.booking_code or booking.id}",
             )
 
+        try:
+            sync_expired_or_filled_sales(tour_ids=[booking.tour_id], force=True)
+        except Exception:
+            pass
+
         send_booking_status_email(
             booking,
             'confirmed',
@@ -775,6 +785,7 @@ def dashboard_stats(request):
     user = request.user
     is_admin = user.is_superuser
     auto_complete_past_bookings()  # Đồng bộ trạng thái đơn đã qua ngày đi trước khi thống kê
+    sync_expired_or_filled_sales()  # Tự động dọn cờ ưu tiên Sale / Flash Sale đã hết hạn hoặc đủ khách
 
     # Lọc dữ liệu cơ sở theo vai trò
     if is_admin:
@@ -899,6 +910,9 @@ def dashboard_stats(request):
             'name': t.name,
             'thumbnail': t.thumbnail,
             'price_adult': float(t.price_adult),
+            'sale_percent': t.sale_percent or 0,
+            'sale_target_date': t.sale_target_date.isoformat() if t.sale_target_date else None,
+            'sale_target_date_display': t.sale_target_date.strftime('%d/%m/%Y') if t.sale_target_date else None,
             'guide_name': g_name,
             'target_participants': target,
             'current_booked_guests': booked,
@@ -1224,6 +1238,10 @@ def _process_vnpay_callback(params):
             }
 
     if email_to_send:
+        try:
+            sync_expired_or_filled_sales(tour_ids=[email_to_send.tour_id], force=True)
+        except Exception:
+            pass
         send_booking_status_email(email_to_send, 'confirmed', payment_note=payment_note_for_email)
 
     return result

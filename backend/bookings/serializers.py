@@ -142,11 +142,17 @@ class BookingCreateSerializer(serializers.ModelSerializer):
 
     def create(self, validated_data):
         from django.db import transaction
-        from .services import get_availability
+        from .services import get_availability, sync_expired_or_filled_sales
 
         tour = validated_data['tour']
         travel_date = validated_data['travel_date']
         request = self.context.get('request')
+
+        # Đảm bảo trạng thái Flash Sale của tour còn hiệu lực trước khi tính giá chốt đơn
+        try:
+            sync_expired_or_filled_sales(tour_ids=[tour.pk], force=True)
+        except Exception:
+            pass
 
         num_adults       = validated_data.get('num_adults', 1)
         num_children     = validated_data.get('num_children', 0)
@@ -251,6 +257,12 @@ class BookingCreateSerializer(serializers.ModelSerializer):
                 expires_at=timezone.now() + timedelta(minutes=hold_minutes),
                 assigned_guide=locked_tour.guide,  # Mặc định gán HDV chính của tour
             )
+
+        # Kiểm tra ngay sau khi tạo đơn: nếu đợt khởi hành mục tiêu vừa đủ khách thì tự tắt Flash Sale
+        try:
+            sync_expired_or_filled_sales(tour_ids=[tour.pk], force=True)
+        except Exception:
+            pass
 
         # Gửi email thông báo đặt tour sau khi đã nhả khóa DB Transaction
         try:

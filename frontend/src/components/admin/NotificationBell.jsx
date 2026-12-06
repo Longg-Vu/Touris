@@ -191,7 +191,8 @@ function NotificationBell() {
               notifications.map((alert) => {
                 const isRefund = alert.alert_type === 'refund_required';
                 const isCancel = alert.alert_type === 'booking_cancelled';
-                const icon = isRefund ? '💸' : (isCancel ? '❌' : '🚨');
+                const isSaleDone = alert.alert_type === 'sale_completed';
+                const icon = isRefund ? '💸' : (isCancel ? '❌' : (isSaleDone ? '✅' : '🚨'));
                 return (
                   <div
                     key={alert.id}
@@ -206,7 +207,9 @@ function NotificationBell() {
                             ? { background: '#f3e8ff', color: '#7c3aed' }
                             : isCancel
                               ? { background: '#fef3c7', color: '#b45309' }
-                              : undefined
+                              : isSaleDone
+                                ? { background: '#dcfce7', color: '#15803d' }
+                                : undefined
                         }
                       >
                         {icon}
@@ -244,6 +247,32 @@ function NotificationBell() {
                             style={{ whiteSpace: 'normal', lineHeight: 1.4, marginTop: 3 }}
                           >
                             {alert.message?.split('\n')[0]}
+                          </div>
+                        </>
+                      ) : isSaleDone ? (
+                        <>
+                          <div className="notif-item-status" style={{ flexWrap: 'wrap', gap: 6 }}>
+                            <span
+                              style={{
+                                fontSize: '0.74rem',
+                                fontWeight: 700,
+                                padding: '2px 7px',
+                                borderRadius: 4,
+                                background: '#dcfce7',
+                                color: '#15803d',
+                              }}
+                            >
+                              ✅ Đã gom đủ khách · Tự tắt Sale
+                            </span>
+                            <span className="notif-status-progress">
+                              ({alert.current_booked}/{alert.target_participants} khách)
+                            </span>
+                          </div>
+                          <div
+                            className="notif-item-sender"
+                            style={{ whiteSpace: 'normal', lineHeight: 1.4, marginTop: 3 }}
+                          >
+                            {alert.message?.split('\n')[1] || alert.message?.split('\n')[0]}
                           </div>
                         </>
                       ) : (
