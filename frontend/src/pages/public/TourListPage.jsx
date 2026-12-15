@@ -1155,7 +1155,7 @@ function TourListPage() {
                           </div>
                         )}
                       </div>
-                      {tour.promo && (
+                      {tour.promo && (isSale || !/(sale|giảm|giam|ưu\s*đãi|klook|%)/i.test(tour.promo)) && (
                         <div className="promo-tag">
                           <span className="promo-badge-sale">{tour.promo}</span>
                         </div>

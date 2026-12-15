@@ -4,6 +4,23 @@ import { adminUserAPI } from '../../api/services';
 import { useAuth } from '../../context/AuthContext';
 import './AdminUsersPage.css';
 
+function createStrongPassword(length = 10) {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghjkmnpqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#$%';
+  const all = upper + lower + digits + symbols;
+  let pwd =
+    upper[Math.floor(Math.random() * upper.length)] +
+    lower[Math.floor(Math.random() * lower.length)] +
+    digits[Math.floor(Math.random() * digits.length)] +
+    symbols[Math.floor(Math.random() * symbols.length)];
+  for (let i = pwd.length; i < length; i++) {
+    pwd += all.charAt(Math.floor(Math.random() * all.length));
+  }
+  return pwd;
+}
+
 /* ─── Modal Thêm / Quản lý Người dùng ────────────────────────── */
 function UserFormModal({ user, onClose, onSaved }) {
   const isEdit = Boolean(user && user.id);
@@ -12,6 +29,7 @@ function UserFormModal({ user, onClose, onSaved }) {
       ? {
           role:       user.role || (user.is_superuser ? 'admin' : user.is_staff ? 'staff' : 'customer'),
           is_active:  user.is_active ?? true,
+          email:      user.email || '',
         }
       : {
           username:   '',
@@ -28,23 +46,43 @@ function UserFormModal({ user, onClose, onSaved }) {
   const [error, setError]     = useState('');
   const [resetLoading, setResetLoading] = useState(false);
   const [resetEmailInput, setResetEmailInput] = useState(user?.email || '');
+  const [directPwd, setDirectPwd] = useState('');
+  const [showDirectPwd, setShowDirectPwd] = useState(true);
+  const [copiedPwd, setCopiedPwd] = useState(false);
   const [emailResetResult, setEmailResetResult] = useState(null);
 
   const setVal = (k, v) => setForm((prev) => ({ ...prev, [k]: v }));
 
   // Tạo mật khẩu ngẫu nhiên cho thêm mới
   const generateRandomPassword = () => {
-    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%';
-    let pwd = '';
-    for (let i = 0; i < 10; i++) {
-      pwd += chars.charAt(Math.floor(Math.random() * chars.length));
+    setVal('password', createStrongPassword(10));
+  };
+
+  // Đặt mật khẩu trực tiếp cho tài khoản (không cần Gmail — rất tiện cho tài khoản HDV)
+  const handleDirectSetPassword = async () => {
+    const pwd = directPwd.trim();
+    if (pwd.length < 6) {
+      setError('Mật khẩu mới phải có tối thiểu 6 ký tự.');
+      return;
     }
-    setVal('password', pwd);
+    setResetLoading(true);
+    setEmailResetResult(null);
+    setError('');
+    try {
+      const res = await adminUserAPI.resetPassword(user.id, { mode: 'direct', new_password: pwd });
+      setEmailResetResult({ ...res.data, assignedPassword: pwd });
+    } catch (err) {
+      const data = err?.response?.data;
+      const msg = data?.error || data?.new_password?.[0] || data?.non_field_errors?.[0] || 'Không thể đặt mật khẩu trực tiếp.';
+      setError(msg);
+    } finally {
+      setResetLoading(false);
+    }
   };
 
   // Gửi liên kết đặt lại mật khẩu ngay trong modal
   const handleSendPasswordLink = async () => {
-    const targetEmail = resetEmailInput.trim() || user.email || '';
+    const targetEmail = (form.email || resetEmailInput || user.email || '').trim();
     if (!targetEmail) {
       setError('Vui lòng nhập email để gửi liên kết đặt mật khẩu.');
       return;
@@ -56,7 +94,7 @@ function UserFormModal({ user, onClose, onSaved }) {
     setEmailResetResult(null);
     setError('');
     try {
-      const res = await adminUserAPI.resetPassword(user.id, targetEmail);
+      const res = await adminUserAPI.resetPassword(user.id, { mode: 'email_link', email: targetEmail });
       setEmailResetResult(res.data);
       if (res.data.email) {
         setResetEmailInput(res.data.email);
@@ -84,15 +122,19 @@ function UserFormModal({ user, onClose, onSaved }) {
     setLoading(true);
     try {
       if (isEdit) {
-        // Chỉ cập nhật role và is_active, không gửi thông tin cá nhân
-        await adminUserAPI.update(user.id, {
+        const payload = {
           role:      form.role,
           is_active: form.is_active,
-        });
+        };
+        const canEditEmail = Boolean(user.is_staff || user.is_superuser || form.role === 'staff' || form.role === 'admin' || !user.email);
+        if (canEditEmail && (form.email || '').trim() !== (user.email || '').trim()) {
+          payload.email = (form.email || '').trim();
+        }
+        await adminUserAPI.update(user.id, payload);
       } else {
         await adminUserAPI.create(form);
       }
-      onSaved(isEdit ? `Đã cập nhật quyền & trạng thái cho ${user.username}!` : 'Tạo tài khoản mới thành công!');
+      onSaved(isEdit ? `Đã cập nhật tài khoản ${user.username}!` : 'Tạo tài khoản mới thành công!');
       onClose();
     } catch (err) {
       const resp = err?.response?.data;
@@ -208,44 +250,104 @@ function UserFormModal({ user, onClose, onSaved }) {
                   )}
                 </div>
 
-                {/* 3. Gửi liên kết đặt mật khẩu */}
-                <div className="aup-reset-pwd-box">
-                  <div className="aup-reset-pwd-info">
-                    <strong>🔑 Gửi liên kết đặt lại mật khẩu</strong>
-                    <span>
-                      Gửi liên kết đặt mật khẩu qua email đến{' '}
-                      <strong>{resetEmailInput || user.email || '(Chưa có Email)'}</strong>.
-                    </span>
-                    {!user.email && (
-                      <div style={{ marginTop: '0.5rem' }}>
-                        <input
-                          type="email"
-                          className="aup-input"
-                          style={{ fontSize: '0.82rem', padding: '0.4rem 0.6rem' }}
-                          placeholder="Nhập email nhận liên kết..."
-                          value={resetEmailInput}
-                          onChange={(e) => setResetEmailInput(e.target.value)}
-                        />
-                      </div>
-                    )}
+                {/* Cập nhật Email cho tài khoản HDV / Admin hoặc chưa có Email */}
+                {(user.is_staff || user.is_superuser || form.role === 'staff' || form.role === 'admin' || !user.email) && (
+                  <div className="aup-form-group">
+                    <label>Email tài khoản (HDV / Quản trị)</label>
+                    <input
+                      type="email"
+                      className="aup-input"
+                      value={form.email || ''}
+                      onChange={(e) => {
+                        setVal('email', e.target.value);
+                        setResetEmailInput(e.target.value);
+                      }}
+                      placeholder="Nhập Gmail thật hoặc email công việc..."
+                    />
                   </div>
-                  <button
-                    type="button"
-                    className="aup-btn-reset-pwd"
-                    onClick={handleSendPasswordLink}
-                    disabled={resetLoading}
-                    style={{ background: '#4f46e5', color: '#ffffff' }}
-                  >
-                    {resetLoading ? '⏳ Đang gửi mail...' : '📧 Gửi liên kết đặt mật khẩu'}
-                  </button>
+                )}
+
+                {/* 3. Đặt mật khẩu trực tiếp (không cần Gmail) hoặc gửi link Email */}
+                <div className="aup-reset-pwd-box" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.75rem' }}>
+                  <div className="aup-reset-pwd-info">
+                    <strong>🔐 Đặt mật khẩu trực tiếp (không cần Gmail — tiện cho HDV)</strong>
+                    <span>
+                      {user.has_usable_password === false
+                        ? '⚠️ Tài khoản này hiện CHƯA có mật khẩu đăng nhập.'
+                        : 'Nhập mật khẩu mới hoặc bấm tạo ngẫu nhiên để cấp ngay cho nhân viên/HDV.'}
+                    </span>
+                  </div>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <input
+                      type={showDirectPwd ? 'text' : 'password'}
+                      className="aup-input"
+                      style={{ flex: 1, minWidth: 160, fontSize: '0.84rem', padding: '0.45rem 0.65rem' }}
+                      placeholder="Mật khẩu mới (tối thiểu 6 ký tự)..."
+                      value={directPwd}
+                      onChange={(e) => setDirectPwd(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="aup-btn aup-btn-cancel"
+                      style={{ padding: '0.45rem 0.65rem', fontSize: '0.8rem' }}
+                      onClick={() => setShowDirectPwd((v) => !v)}
+                      title={showDirectPwd ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                    >
+                      {showDirectPwd ? '🙈' : '👁️'}
+                    </button>
+                    <button
+                      type="button"
+                      className="aup-btn aup-btn-cancel"
+                      style={{ padding: '0.45rem 0.7rem', fontSize: '0.8rem' }}
+                      onClick={() => setDirectPwd(createStrongPassword(10))}
+                    >
+                      🎲 Ngẫu nhiên
+                    </button>
+                    <button
+                      type="button"
+                      className="aup-btn-reset-pwd"
+                      onClick={handleDirectSetPassword}
+                      disabled={resetLoading || directPwd.trim().length < 6}
+                      style={{ background: '#059669', color: '#ffffff' }}
+                    >
+                      {resetLoading ? '⏳ Đang lưu...' : '💾 Lưu mật khẩu'}
+                    </button>
+                  </div>
+
+                  <div style={{ borderTop: '1px dashed #cbd5e1', paddingTop: '0.65rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '0.78rem', color: '#475569' }}>
+                      Hoặc gửi link đặt mật khẩu qua Email:{' '}
+                      <strong>{form.email || resetEmailInput || user.email || '(Chưa có Email)'}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      className="aup-btn-reset-pwd"
+                      onClick={handleSendPasswordLink}
+                      disabled={resetLoading}
+                      style={{ background: '#4f46e5', color: '#ffffff' }}
+                    >
+                      {resetLoading ? '⏳ Đang gửi...' : '📧 Gửi link Email'}
+                    </button>
+                  </div>
                 </div>
 
                 {emailResetResult && (
                   <div className="aup-reset-banner">
                     <div>✅ {emailResetResult.message}</div>
-                    {emailResetResult.email_message && (
-                      <div style={{ marginTop: '0.3rem', fontSize: '0.8rem', color: '#047857', fontWeight: 600 }}>
-                        📧 {emailResetResult.email_message}
+                    {emailResetResult.assignedPassword && (
+                      <div style={{ marginTop: '0.4rem', display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.84rem' }}>
+                        <span>TK: <strong>{user.username}</strong> · MK mới: <code style={{ background: '#fff', padding: '2px 7px', borderRadius: 4, fontWeight: 700, color: '#047857' }}>{emailResetResult.assignedPassword}</code></span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(`Tài khoản: ${user.username} | Mật khẩu: ${emailResetResult.assignedPassword}`);
+                            setCopiedPwd(true);
+                            setTimeout(() => setCopiedPwd(false), 2500);
+                          }}
+                          style={{ border: '1px solid #10b981', background: '#fff', color: '#047857', borderRadius: 6, padding: '2px 8px', fontSize: '0.76rem', fontWeight: 600, cursor: 'pointer' }}
+                        >
+                          {copiedPwd ? '✅ Đã copy' : '📋 Copy TK/MK'}
+                        </button>
                       </div>
                     )}
                   </div>
@@ -378,22 +480,40 @@ function UserFormModal({ user, onClose, onSaved }) {
   );
 }
 
-/* ─── Modal Đặt lại Mật khẩu & Gửi Email ─────────────────────────────── */
+/* ─── Modal Đặt lại Mật khẩu (Trực tiếp hoặc Gửi Email) ──────────────── */
 function ResetPasswordModal({ user, onClose, onSaved }) {
+  const defaultDirect = Boolean(user.is_staff || user.is_superuser || !user.email || (user.email || '').endsWith('@tourism.vn'));
+  const [mode, setMode]               = useState(defaultDirect ? 'direct' : 'email_link');
+  const [newPassword, setNewPassword] = useState(() => createStrongPassword(10));
+  const [showPwd, setShowPwd]         = useState(true);
   const [emailInput, setEmailInput]   = useState(user.email || '');
   const [loading, setLoading]         = useState(false);
   const [error, setError]             = useState('');
+  const [doneResult, setDoneResult]   = useState(null);
+  const [copied, setCopied]           = useState(false);
 
   const handleReset = async (e) => {
     e.preventDefault();
-    setLoading(true);
     setError('');
+    if (mode === 'direct' && newPassword.trim().length < 6) {
+      setError('Mật khẩu mới phải có tối thiểu 6 ký tự.');
+      return;
+    }
+    setLoading(true);
     try {
-      const res = await adminUserAPI.resetPassword(user.id, emailInput.trim());
-      onSaved(res.data.message);
-      onClose();
+      if (mode === 'direct') {
+        const pwd = newPassword.trim();
+        const res = await adminUserAPI.resetPassword(user.id, { mode: 'direct', new_password: pwd });
+        setDoneResult({ message: res.data.message, password: pwd });
+        onSaved(res.data.message);
+      } else {
+        const res = await adminUserAPI.resetPassword(user.id, { mode: 'email_link', email: emailInput.trim() });
+        onSaved(res.data.message);
+        onClose();
+      }
     } catch (err) {
-      setError(err?.response?.data?.error || 'Không thể đổi mật khẩu. Vui lòng thử lại.');
+      const data = err?.response?.data;
+      setError(data?.error || data?.new_password?.[0] || data?.non_field_errors?.[0] || 'Không thể đổi mật khẩu. Vui lòng thử lại.');
     } finally {
       setLoading(false);
     }
@@ -401,20 +521,25 @@ function ResetPasswordModal({ user, onClose, onSaved }) {
 
   return (
     <div className="aup-modal-overlay" onClick={onClose}>
-      <div className="aup-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
+      <div className="aup-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 490 }}>
         <div className="aup-modal-header">
-          <h3><span>🔑</span> Gửi liên kết đặt mật khẩu</h3>
+          <h3><span>🔑</span> Đặt lại mật khẩu người dùng</h3>
           <button className="aup-modal-close" onClick={onClose}>✕</button>
         </div>
         <form onSubmit={handleReset}>
           <div className="aup-modal-body">
             <div className="aup-user-profile-card" style={{ padding: '0.85rem 1rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <div>
                   <div style={{ fontWeight: 700, color: '#0f172a' }}>
                     {`${user.first_name || ''} ${user.last_name || ''}`.trim() || user.username}
                   </div>
-                  <div style={{ fontSize: '0.82rem', color: '#64748b' }}>@{user.username}</div>
+                  <div style={{ fontSize: '0.82rem', color: '#64748b' }}>
+                    @{user.username}
+                    {user.has_usable_password === false && (
+                      <span style={{ marginLeft: 6, color: '#b45309', fontWeight: 600 }}>· ⚠️ Chưa có mật khẩu</span>
+                    )}
+                  </div>
                 </div>
                 <div style={{ textAlign: 'right', fontSize: '0.82rem' }}>
                   <span style={{ color: '#64748b' }}>Email: </span>
@@ -425,37 +550,162 @@ function ResetPasswordModal({ user, onClose, onSaved }) {
               </div>
             </div>
 
+            {/* Chọn chế độ đặt lại mật khẩu */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginTop: 4 }}>
+              <button
+                type="button"
+                onClick={() => { setMode('direct'); setError(''); setDoneResult(null); }}
+                style={{
+                  padding: '0.55rem 0.75rem',
+                  borderRadius: 8,
+                  border: mode === 'direct' ? '1.5px solid #059669' : '1px solid #cbd5e1',
+                  background: mode === 'direct' ? '#ecfdf5' : '#ffffff',
+                  color: mode === 'direct' ? '#047857' : '#475569',
+                  fontWeight: 700,
+                  fontSize: '0.82rem',
+                  cursor: 'pointer',
+                }}
+              >
+                🔐 Đặt mật khẩu trực tiếp
+              </button>
+              <button
+                type="button"
+                onClick={() => { setMode('email_link'); setError(''); setDoneResult(null); }}
+                style={{
+                  padding: '0.55rem 0.75rem',
+                  borderRadius: 8,
+                  border: mode === 'email_link' ? '1.5px solid #4f46e5' : '1px solid #cbd5e1',
+                  background: mode === 'email_link' ? '#eef2ff' : '#ffffff',
+                  color: mode === 'email_link' ? '#4338ca' : '#475569',
+                  fontWeight: 700,
+                  fontSize: '0.82rem',
+                  cursor: 'pointer',
+                }}
+              >
+                📧 Gửi link qua Email
+              </button>
+            </div>
+
             {error && <div className="aup-alert error">{error}</div>}
 
-            {!user.email && (
+            {doneResult ? (
+              <div className="aup-reset-banner" style={{ marginTop: 6 }}>
+                <div style={{ fontWeight: 700 }}>✅ {doneResult.message}</div>
+                <div style={{ marginTop: 8, fontSize: '0.86rem', color: '#0f172a', lineHeight: 1.7 }}>
+                  <div>Tên đăng nhập: <strong>{user.username}</strong></div>
+                  <div>
+                    Mật khẩu mới:{' '}
+                    <code style={{ background: '#ffffff', padding: '3px 8px', borderRadius: 5, fontWeight: 700, color: '#047857', fontSize: '0.92rem' }}>
+                      {doneResult.password}
+                    </code>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(`Tên đăng nhập: ${user.username}\nMật khẩu: ${doneResult.password}`);
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 2500);
+                  }}
+                  style={{
+                    marginTop: 10,
+                    background: '#059669',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: 6,
+                    padding: '6px 12px',
+                    fontSize: '0.82rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {copied ? '✅ Đã sao chép TK & MK!' : '📋 Sao chép TK & Mật khẩu'}
+                </button>
+              </div>
+            ) : mode === 'direct' ? (
               <div className="aup-form-group">
-                <label>Bổ sung Email nhận thông báo <span style={{ color: '#e11d48' }}>*</span></label>
-                <input
-                  type="email"
-                  className="aup-input"
-                  value={emailInput}
-                  onChange={(e) => setEmailInput(e.target.value)}
-                  placeholder="Nhập Email để nhận thông báo (ví dụ: user@gmail.com)..."
-                  required
-                />
+                <label>Mật khẩu mới cho @{user.username} <span style={{ color: '#e11d48' }}>*</span></label>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    type={showPwd ? 'text' : 'password'}
+                    className="aup-input"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Nhập mật khẩu mới (tối thiểu 6 ký tự)..."
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="aup-btn aup-btn-cancel"
+                    style={{ padding: '0 10px' }}
+                    onClick={() => setShowPwd((v) => !v)}
+                    title={showPwd ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
+                  >
+                    {showPwd ? '🙈' : '👁️'}
+                  </button>
+                  <button
+                    type="button"
+                    className="aup-btn aup-btn-cancel"
+                    style={{ whiteSpace: 'nowrap', padding: '0 10px' }}
+                    onClick={() => setNewPassword(createStrongPassword(10))}
+                  >
+                    🎲 Ngẫu nhiên
+                  </button>
+                </div>
                 <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                  Tài khoản này chưa có Email. Nhập Email tại đây sẽ tự động cập nhật vào tài khoản và gửi email thông báo.
+                  Mật khẩu sẽ có hiệu lực ngay lập tức mà không cần tài khoản có hộp thư Gmail.
                 </span>
               </div>
-            )}
+            ) : (
+              <>
+                {!user.email && (
+                  <div className="aup-form-group">
+                    <label>Bổ sung Email nhận liên kết <span style={{ color: '#e11d48' }}>*</span></label>
+                    <input
+                      type="email"
+                      className="aup-input"
+                      value={emailInput}
+                      onChange={(e) => setEmailInput(e.target.value)}
+                      placeholder="Nhập Email để nhận liên kết (ví dụ: user@gmail.com)..."
+                      required
+                    />
+                    <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
+                      Tài khoản này chưa có Email. Nhập Email tại đây sẽ tự động cập nhật vào tài khoản và gửi liên kết.
+                    </span>
+                  </div>
+                )}
 
-            <div className="aup-security-notice" style={{ background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e40af' }}>
-              <span>📧</span>
-              <span>
-                Hệ thống sẽ gửi liên kết đặt mật khẩu đến hòm thư <strong>{emailInput || user.email || '(Chưa cập nhật Email)'}</strong> của người dùng.
-              </span>
-            </div>
+                <div className="aup-security-notice" style={{ background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e40af' }}>
+                  <span>📧</span>
+                  <span>
+                    Hệ thống sẽ gửi liên kết đặt mật khẩu (hiệu lực 24 giờ) đến hòm thư <strong>{emailInput || user.email || '(Chưa cập nhật Email)'}</strong>.
+                  </span>
+                </div>
+              </>
+            )}
           </div>
           <div className="aup-modal-footer">
-            <button type="button" className="aup-btn aup-btn-cancel" onClick={onClose}>Huỷ</button>
-            <button type="submit" className="aup-btn aup-btn-submit" disabled={loading} style={{ background: '#4f46e5', color: '#ffffff' }}>
-              {loading ? '⏳ Đang gửi mail...' : '📧 Gửi liên kết đặt mật khẩu'}
-            </button>
+            {doneResult ? (
+              <button type="button" className="aup-btn aup-btn-submit" onClick={onClose} style={{ background: '#059669', color: '#ffffff' }}>
+                ✓ Xong
+              </button>
+            ) : (
+              <>
+                <button type="button" className="aup-btn aup-btn-cancel" onClick={onClose}>Huỷ</button>
+                <button
+                  type="submit"
+                  className="aup-btn aup-btn-submit"
+                  disabled={loading}
+                  style={{ background: mode === 'direct' ? '#059669' : '#4f46e5', color: '#ffffff' }}
+                >
+                  {loading
+                    ? '⏳ Đang xử lý...'
+                    : mode === 'direct'
+                      ? '💾 Lưu mật khẩu mới'
+                      : '📧 Gửi liên kết đặt mật khẩu'}
+                </button>
+              </>
+            )}
           </div>
         </form>
       </div>
@@ -769,7 +1019,29 @@ function AdminUsersPage() {
                                 {fullName}
                                 {isSelf && <span style={{ marginLeft: 6, fontSize: '0.72rem', color: '#6366f1', fontWeight: 700 }}>(Bạn)</span>}
                               </span>
-                              <span className="aup-user-uname">@{u.username}</span>
+                              <span className="aup-user-uname">
+                                @{u.username}
+                                {u.has_usable_password === false && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setResetModal(u)}
+                                    title="Tài khoản chưa có mật khẩu — bấm để cấp mật khẩu ngay"
+                                    style={{
+                                      marginLeft: 6,
+                                      fontSize: '0.68rem',
+                                      fontWeight: 700,
+                                      color: '#b45309',
+                                      background: '#fef3c7',
+                                      border: '1px solid #fde68a',
+                                      borderRadius: 4,
+                                      padding: '1px 5px',
+                                      cursor: 'pointer',
+                                    }}
+                                  >
+                                    ⚠️ Chưa có MK
+                                  </button>
+                                )}
+                              </span>
                             </div>
                           </div>
                         </td>
@@ -837,7 +1109,7 @@ function AdminUsersPage() {
                             <button
                               className="aup-action-btn key"
                               onClick={() => setResetModal(u)}
-                              title="Gửi liên kết đặt mật khẩu"
+                              title="Đặt mật khẩu trực tiếp hoặc gửi liên kết qua Email"
                             >
                               🔑
                             </button>
@@ -931,7 +1203,10 @@ function AdminUsersPage() {
         <ResetPasswordModal
           user={resetModal}
           onClose={() => setResetModal(null)}
-          onSaved={(msg) => showToast(msg)}
+          onSaved={(msg) => {
+            showToast(msg);
+            fetchUsers();
+          }}
         />
       )}
 

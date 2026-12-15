@@ -10,8 +10,29 @@ Luồng:
   DB → Model object → Serializer → JSON → Frontend
 """
 
+import re
 from rest_framework import serializers
 from .models import Tour, Destination, Category, SaleAlert, Favorite
+
+_FAKE_PROMO_PATTERN = re.compile(
+    r'(sale|giảm|giam|ưu\s*đãi|uu\s*dai|klook|khuyến\s*mãi|khuyen\s*mai|\d+\s*%)',
+    re.IGNORECASE,
+)
+
+
+def sanitize_promo_for_sale(raw_promo, sale_percent=0):
+    """
+    Chỉ giữ nhãn promo giảm giá khi tour thực sự đang có sale_percent > 0.
+    Loại bỏ các nhãn giảm giá ảo từ dữ liệu crawl cũ ('Sale • Giảm 10%', 'Klook chọn lọc',...)
+    khi tour không hề giảm giá.
+    """
+    pct = int(sale_percent or 0)
+    text = str(raw_promo or '').strip()
+    if pct > 0:
+        return text or f'Giảm {pct}%'
+    if not text or _FAKE_PROMO_PATTERN.search(text):
+        return ''
+    return text
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -51,11 +72,15 @@ class TourListSerializer(serializers.ModelSerializer):
     price_adult = serializers.DecimalField(max_digits=12, decimal_places=0)
     rating = serializers.DecimalField(max_digits=3, decimal_places=1)
     sale_price = serializers.SerializerMethodField(read_only=True)
+    promo = serializers.SerializerMethodField(read_only=True)
 
     def get_sale_price(self, obj):
         if (obj.is_priority_sale or (obj.sale_percent or 0) > 0) and (obj.sale_percent or 0) > 0:
             return round(float(obj.price_adult) * (100 - obj.sale_percent) / 100)
         return float(obj.price_adult)
+
+    def get_promo(self, obj):
+        return sanitize_promo_for_sale(obj.promo, obj.sale_percent)
 
     class Meta:
         model = Tour
@@ -91,11 +116,15 @@ class TourDetailSerializer(serializers.ModelSerializer):
     rating = serializers.DecimalField(max_digits=3, decimal_places=1)
     guide = serializers.SerializerMethodField(read_only=True)
     sale_price = serializers.SerializerMethodField(read_only=True)
+    promo = serializers.SerializerMethodField(read_only=True)
 
     def get_sale_price(self, obj):
         if (obj.is_priority_sale or (obj.sale_percent or 0) > 0) and (obj.sale_percent or 0) > 0:
             return round(float(obj.price_adult) * (100 - obj.sale_percent) / 100)
         return float(obj.price_adult)
+
+    def get_promo(self, obj):
+        return sanitize_promo_for_sale(obj.promo, obj.sale_percent)
 
     def get_guide(self, obj):
         if not obj.guide:

@@ -156,16 +156,18 @@ class GuideSerializer(serializers.ModelSerializer):
 
 class AdminUserListSerializer(serializers.ModelSerializer):
     """Serializer hiển thị thông tin user trong trang quản trị."""
-    bookings_count = serializers.IntegerField(read_only=True, default=0)
-    total_spent    = serializers.DecimalField(max_digits=14, decimal_places=0, read_only=True, default=0)
-    role           = serializers.SerializerMethodField()
+    bookings_count      = serializers.IntegerField(read_only=True, default=0)
+    total_spent         = serializers.DecimalField(max_digits=14, decimal_places=0, read_only=True, default=0)
+    role                = serializers.SerializerMethodField()
+    has_usable_password = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = [
             'id', 'username', 'email', 'first_name', 'last_name',
             'phone', 'avatar', 'is_active', 'is_staff', 'is_superuser',
-            'role', 'date_joined', 'last_login', 'bookings_count', 'total_spent'
+            'role', 'has_usable_password', 'date_joined', 'last_login',
+            'bookings_count', 'total_spent'
         ]
 
     def get_role(self, obj):
@@ -174,6 +176,9 @@ class AdminUserListSerializer(serializers.ModelSerializer):
         if obj.is_staff:
             return 'staff'
         return 'customer'
+
+    def get_has_usable_password(self, obj):
+        return obj.has_usable_password()
 
     def validate_first_name(self, value):
         return _validate_person_name_part(value, 'họ', required=False)
@@ -245,14 +250,15 @@ class AdminUserCreateSerializer(serializers.ModelSerializer):
 class AdminUserUpdateSerializer(serializers.ModelSerializer):
     """
     Serializer cập nhật người dùng bởi Quản trị viên.
-    Chỉ cho phép phân quyền (role) và thay đổi trạng thái hoạt động (is_active).
-    Các thông tin cá nhân (username, email, họ tên, SĐT) không được phép ghi đè.
+    Cho phép phân quyền (role), thay đổi trạng thái hoạt động (is_active),
+    và cập nhật email cho tài khoản nhân viên/HDV hoặc tài khoản chưa có email.
     """
-    role = serializers.ChoiceField(choices=['customer', 'staff', 'admin'], required=False)
+    role  = serializers.ChoiceField(choices=['customer', 'staff', 'admin'], required=False)
+    email = serializers.EmailField(required=False, allow_blank=True)
 
     class Meta:
         model = User
-        fields = ['is_active', 'role']
+        fields = ['is_active', 'role', 'email']
 
     def validate(self, attrs):
         request = self.context.get('request')
@@ -273,6 +279,17 @@ class AdminUserUpdateSerializer(serializers.ModelSerializer):
                 active_admins = User.objects.filter(is_superuser=True, is_active=True).exclude(pk=instance.pk).count()
                 if active_admins < 1:
                     raise serializers.ValidationError('Không thể hạ quyền hoặc khóa Quản trị viên duy nhất của hệ thống!')
+
+            # Chỉ cho phép cập nhật email cho nhân viên/HDV/Admin hoặc tài khoản chưa có email
+            if 'email' in attrs:
+                new_email = str(attrs.get('email') or '').strip().lower()
+                if new_email != (instance.email or '').strip().lower():
+                    will_be_staff = instance.is_staff or instance.is_superuser or new_role in ('staff', 'admin')
+                    if not will_be_staff and instance.email:
+                        raise serializers.ValidationError({'email': 'Email khách hàng do chính khách hàng tự quản lý.'})
+                    if new_email and User.objects.exclude(pk=instance.pk).filter(email__iexact=new_email).exists():
+                        raise serializers.ValidationError({'email': 'Email này đang được tài khoản khác sử dụng.'})
+                attrs['email'] = new_email
         return attrs
 
     def update(self, instance, validated_data):
@@ -284,9 +301,25 @@ class AdminUserUpdateSerializer(serializers.ModelSerializer):
         if 'is_active' in validated_data:
             instance.is_active = validated_data['is_active']
 
+        if 'email' in validated_data:
+            instance.email = validated_data['email']
+
         instance.save()
         return instance
 
 
 class AdminResetUserPasswordSerializer(serializers.Serializer):
-    email = serializers.EmailField(required=False, allow_blank=True)
+    mode         = serializers.ChoiceField(choices=['email_link', 'direct'], required=False)
+    email        = serializers.EmailField(required=False, allow_blank=True)
+    new_password = serializers.CharField(required=False, allow_blank=True, write_only=True, max_length=128)
+
+    def validate(self, attrs):
+        raw_pwd = str(attrs.get('new_password') or '')
+        mode = attrs.get('mode') or ('direct' if raw_pwd else 'email_link')
+        attrs['mode'] = mode
+        if mode == 'direct':
+            if len(raw_pwd) < 6:
+                raise serializers.ValidationError({'new_password': 'Mật khẩu mới phải có tối thiểu 6 ký tự.'})
+            if raw_pwd.isdigit() and len(raw_pwd) < 8:
+                raise serializers.ValidationError({'new_password': 'Mật khẩu quá đơn giản (không nên chỉ gồm ít hơn 8 chữ số).'})
+        return attrs

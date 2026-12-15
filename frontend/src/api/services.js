@@ -138,7 +138,13 @@ export const adminUserAPI = {
   update: (id, data) => api.patch(`/auth/admin/users/${id}/`, data),
   delete: (id) => api.delete(`/auth/admin/users/${id}/`),
   toggleActive: (id) => api.post(`/auth/admin/users/${id}/toggle-active/`),
-  resetPassword: (id, email = '') => api.post(`/auth/admin/users/${id}/reset-password/`, { email }),
+  resetPassword: (id, payloadOrEmail = '') => {
+    const body =
+      typeof payloadOrEmail === 'object' && payloadOrEmail !== null
+        ? payloadOrEmail
+        : { email: payloadOrEmail };
+    return api.post(`/auth/admin/users/${id}/reset-password/`, body);
+  },
   getStats: () => api.get('/auth/admin/users/stats/'),
   getGuides: () => api.get('/auth/admin/users/guides/'),
 };

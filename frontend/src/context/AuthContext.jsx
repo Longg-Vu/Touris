@@ -1,6 +1,12 @@
 import { createContext, useContext, useState, useEffect } from 'react';
 import { authAPI } from '../api/services';
 import api from '../api/axiosConfig';
+import {
+  clearAuthTokens,
+  clearLegacyLocalTokens,
+  getAccessToken,
+  setAuthTokens,
+} from '../utils/authStorage';
 
 const AuthContext = createContext(null);
 
@@ -18,9 +24,10 @@ export function AuthProvider({ children }) {
   };
   const closeAuthModal = () => setModalOpen(false);
 
-  /* ── Auto load user if token exists ─────── */
+  /* ── Auto load user if token exists in current tab (sessionStorage) ── */
   useEffect(() => {
-    const token = localStorage.getItem('access_token');
+    clearLegacyLocalTokens();
+    const token = getAccessToken();
     if (token) {
       loadUser();
     } else {
@@ -34,8 +41,7 @@ export function AuthProvider({ children }) {
       setUser(response.data);
       return response.data;   // trả về để login() dùng
     } catch {
-      localStorage.removeItem('access_token'); // Xóa token khi hết hạn
-      localStorage.removeItem('refresh_token');
+      clearAuthTokens(); // Xóa token khi hết hạn
       return null;
     } finally {
       setLoading(false);
@@ -46,8 +52,7 @@ export function AuthProvider({ children }) {
   const login = async (credentials) => {
     const response = await authAPI.login(credentials);
     const { access, refresh } = response.data;
-    localStorage.setItem('access_token', access);
-    localStorage.setItem('refresh_token', refresh);
+    setAuthTokens(access, refresh);
     const userData = await loadUser();   // loadUser đã gọi getProfile() và setUser()
     return { ...response, user: userData };
   };
@@ -56,8 +61,7 @@ export function AuthProvider({ children }) {
   const googleLogin = async (credential) => {
     const response = await api.post('/auth/google/', { credential });
     const { tokens, user: userData } = response.data;
-    localStorage.setItem('access_token', tokens.access);
-    localStorage.setItem('refresh_token', tokens.refresh);
+    setAuthTokens(tokens.access, tokens.refresh);
     setUser(userData);
     return response;
   };
@@ -70,8 +74,7 @@ export function AuthProvider({ children }) {
 
   /* ── Logout ──────────────────────────────── */
   const logout = () => {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('refresh_token');
+    clearAuthTokens();
     setUser(null);
   };
 

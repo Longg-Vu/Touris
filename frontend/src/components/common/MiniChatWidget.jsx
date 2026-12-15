@@ -13,11 +13,18 @@ function getChatStorageKey(u) {
 
 function getLocalSessionId(u) {
   const key = getChatStorageKey(u);
-  let id = localStorage.getItem(key);
-  if (!id) {
+  let id = null;
+  try {
+    localStorage.removeItem('tourism_chat_session_guest');
+    id = sessionStorage.getItem(key);
+    if (!id) {
+      const prefix = u && u.id ? `cs_u${u.id}_` : 'cs_guest_';
+      id = prefix + Math.random().toString(36).substring(2, 11) + Date.now().toString(36);
+      sessionStorage.setItem(key, id);
+    }
+  } catch {
     const prefix = u && u.id ? `cs_u${u.id}_` : 'cs_guest_';
     id = prefix + Math.random().toString(36).substring(2, 11) + Date.now().toString(36);
-    localStorage.setItem(key, id);
   }
   return id;
 }
@@ -84,7 +91,11 @@ export default function MiniChatWidget({ currentTour = null }) {
       // Cập nhật session_id chuẩn từ backend (nếu backend trả về session cũ của user)
       if (data.session_id && data.session_id !== sessionId) {
         const storageKey = getChatStorageKey(user);
-        localStorage.setItem(storageKey, data.session_id);
+        try {
+          sessionStorage.setItem(storageKey, data.session_id);
+        } catch {
+          // ignore
+        }
         setSessionId(data.session_id);
       }
       setChatStatus(data.status || 'active');

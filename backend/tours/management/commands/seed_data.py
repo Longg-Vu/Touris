@@ -4482,6 +4482,8 @@ class Command(BaseCommand):
             },
         ]
 
+        from tours.serializers import sanitize_promo_for_sale
+
         created_tours = 0
         for t in tours_data:
             cat = cat_map.get(t['category'])
@@ -4497,7 +4499,7 @@ class Command(BaseCommand):
                     'review_count': t['review_count'],
                     'booked_count': t['booked_count'],
                     'tags': t.get('tags', []),
-                    'promo': t.get('promo', ''),
+                    'promo': sanitize_promo_for_sale(t.get('promo', ''), t.get('sale_percent', 0)),
                     'is_hot': t.get('is_hot', False),
                     'is_featured': t.get('is_featured', False),
                     'is_active': True,

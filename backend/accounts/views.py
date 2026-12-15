@@ -299,6 +299,19 @@ class AdminUserViewSet(viewsets.ModelViewSet):
         user = self.get_object()
         serializer = AdminResetUserPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+
+        mode = serializer.validated_data.get('mode', 'email_link')
+        if mode == 'direct':
+            new_password = serializer.validated_data['new_password']
+            user.set_password(new_password)
+            user.save(update_fields=['password'])
+            return Response({
+                'message': f'Đã đặt mật khẩu trực tiếp cho @{user.username} thành công!',
+                'mode': 'direct',
+                'has_usable_password': True,
+                'email_sent': False,
+            })
+
         if not user.is_active:
             return Response({'error': 'Hãy mở khóa tài khoản trước khi gửi liên kết.'}, status=400)
         if settings.EMAIL_BACKEND.endswith('.dummy.EmailBackend'):
@@ -325,6 +338,7 @@ class AdminUserViewSet(viewsets.ModelViewSet):
 
         return Response({
             'message': f'Đã gửi liên kết đặt mật khẩu cho @{user.username}.',
+            'mode': 'email_link',
             'email': email,
             'email_sent': True,
         })

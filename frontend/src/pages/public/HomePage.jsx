@@ -191,7 +191,7 @@ function TourCard({ tour }) {
               <span className="price-amount">{formatCurrency(price)}</span>
             )}
           </div>
-          {tour.promo && (
+          {tour.promo && (isSale || !/(sale|giảm|giam|ưu\s*đãi|klook|%)/i.test(tour.promo)) && (
             <div className="tour-card-promo">
               <span className="promo-badge">🏷 {tour.promo}</span>
             </div>

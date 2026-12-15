@@ -1,4 +1,10 @@
 import axios from 'axios';
+import {
+  clearAuthTokens,
+  getAccessToken,
+  getRefreshToken,
+  setAuthTokens,
+} from '../utils/authStorage';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
 
@@ -9,10 +15,10 @@ const api = axios.create({
   },
 });
 
-// Request interceptor - thêm JWT token vào header
+// Request interceptor - thêm JWT token của tab hiện tại vào header
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('access_token');
+    const token = getAccessToken();
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -31,19 +37,18 @@ api.interceptors.response.use(
       originalRequest._retry = true;
 
       try {
-        const refreshToken = localStorage.getItem('refresh_token');
+        const refreshToken = getRefreshToken();
         if (refreshToken) {
           const response = await axios.post(`${API_BASE_URL}/auth/refresh/`, {
             refresh: refreshToken,
           });
-          const { access } = response.data;
-          localStorage.setItem('access_token', access);
+          const { access, refresh: rotatedRefresh } = response.data;
+          setAuthTokens(access, rotatedRefresh || refreshToken);
           originalRequest.headers.Authorization = `Bearer ${access}`;
           return api(originalRequest);
         }
-      } catch (refreshError) {
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('refresh_token');
+      } catch {
+        clearAuthTokens();
         window.location.href = '/login';
       }
     }
