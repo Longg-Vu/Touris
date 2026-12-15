@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate } from 'react-router-dom';
 import { tourAPI, reviewAPI, bookingAPI, paymentAPI, consultationAPI } from '../../api/services';
 import { useAuth } from '../../context/AuthContext';
 import { useFavorites } from '../../context/FavoritesContext';
+import TourPhotoGallery, { TOUR_PHOTO_PLACEHOLDER } from './TourPhotoGallery';
 import './TourDetailPage.css';
 
 /* ── helpers ─────────────────────────────────────────────── */
@@ -187,10 +188,6 @@ function TourDetailPage() {
   const [consultSuccess, setConsultSuccess]         = useState(false);
   const [consultError, setConsultError]             = useState('');
   const [consultFieldErrors, setConsultFieldErrors] = useState({});
-
-  /* photo gallery lightbox state */
-  const [lightboxOpen, setLightboxOpen]           = useState(false);
-  const [lightboxIdx, setLightboxIdx]             = useState(0);
 
   const { user, openAuthModal } = useAuth();
 
@@ -520,38 +517,6 @@ function TourDetailPage() {
   );
   if (!tour) return null;
 
-  /* ── build HD gallery (5-6 distinct photos) ── */
-  const upgradeToHd = (url) => {
-    if (!url) return '';
-    return url.replace('w_500,h_313,c_fill,q_85', 'w_1200,h_800,c_fill,q_90');
-  };
-  const fallbackScenery = [
-    'https://res.klook.com/image/upload/w_1200,h_800,c_fill,q_90/activities/d4qvu1nvhzpue5thgs2u.webp',
-    'https://res.klook.com/image/upload/w_1200,h_800,c_fill,q_90/activities/vhjgb3krsepzdzboth4h.webp',
-    'https://res.klook.com/image/upload/w_1200,h_800,c_fill,q_90/activities/c1dndlvxxxfgnj8spbgo.webp',
-    'https://res.klook.com/image/upload/w_1200,h_800,c_fill,q_90/activities/mggyeli2qotfpcvbx0zg.webp',
-    'https://res.klook.com/image/upload/w_1200,h_800,c_fill,q_90/activities/atxlxektyt8nfatloug0.webp',
-  ];
-  const rawGallery = Array.isArray(tour.gallery) && tour.gallery.length > 0
-    ? tour.gallery.map(upgradeToHd).filter(Boolean)
-    : [];
-  const mainThumbHd = upgradeToHd(tour.thumbnail);
-  const imgs = [];
-  if (mainThumbHd) imgs.push(mainThumbHd);
-  for (const gUrl of [...rawGallery, ...fallbackScenery]) {
-    if (gUrl && !imgs.includes(gUrl)) imgs.push(gUrl);
-    if (imgs.length >= 6) break;
-  }
-
-  const openLightbox = (index = 0) => {
-    setLightboxIdx(index);
-    setLightboxOpen(true);
-  };
-  const handleImgError = (e, idx = 0) => {
-    e.currentTarget.onerror = null;
-    e.currentTarget.src = fallbackScenery[idx % fallbackScenery.length];
-  };
-
   return (
     <>
     <div className="tdp-page">
@@ -570,49 +535,7 @@ function TourDetailPage() {
         <span className="current">{tour.name.length > 60 ? tour.name.slice(0, 60) + '…' : tour.name}</span>
       </nav>
 
-      {/* ── Gallery (5-photo Bento Grid + Lightbox Trigger) ─ */}
-      <section className="tdp-gallery" id="tdp-gallery">
-        <div className="tdp-gallery__main" onClick={() => openLightbox(0)}>
-          <div className="tdp-gallery-badges">
-            {Boolean(tour.is_hot) && <span className="tdp-hot-badge">🔥 Hot</span>}
-            {Boolean(tour.is_priority_sale && Number(tour.sale_percent) > 0) && (
-              <span className="tdp-sale-badge">⚡ SALE {tour.sale_percent}%</span>
-            )}
-          </div>
-          <img src={imgs[0]} alt={tour.name} onError={(e) => handleImgError(e, 0)} />
-          <div className="tdp-gallery__caption-pill">📸 Khám phá thực tế</div>
-        </div>
-
-        {imgs.slice(1, 5).map((imgUrl, idx) => {
-          const actualIdx = idx + 1;
-          const isLastCell = idx === 3;
-          return (
-            <div
-              key={actualIdx}
-              className="tdp-gallery__thumb"
-              onClick={() => openLightbox(actualIdx)}
-            >
-              <img
-                src={imgUrl}
-                alt={`${tour.name} - Góc chụp ${actualIdx + 1}`}
-                onError={(e) => handleImgError(e, actualIdx)}
-              />
-              {isLastCell && (
-                <div
-                  className="tdp-gallery__more-overlay"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    openLightbox(0);
-                  }}
-                >
-                  <span style={{ fontSize: 24 }}>🖼️</span>
-                  <span>Xem tất cả {imgs.length} ảnh</span>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </section>
+      <TourPhotoGallery key={tour.id} tour={tour} />
 
       {/* ── Body ─────────────────────────────────────────── */}
       <div className="tdp-body">
@@ -665,6 +588,7 @@ function TourDetailPage() {
                 ))}
               </div>
             )}
+            <a className="tdp-booking-jump" href="#tdp-booking-widget">Xem ngày và giá</a>
           </div>
 
           {/* Highlights */}
@@ -1510,8 +1434,8 @@ function TourDetailPage() {
                     {
                       key: 'vnpay',
                       icon: '🏦',
-                      label: 'Thanh toán trực tuyến qua VNPay',
-                      sub: 'Thẻ ATM nội địa, Ví VNPay, QR Pay, Visa/MasterCard — Xác nhận tức thời',
+                      label: 'VNPay Sandbox – Thanh toán thử',
+                      sub: 'Dùng thẻ thử nghiệm để mô phỏng thanh toán',
                     },
                     {
                       key: 'cash',
@@ -1552,7 +1476,7 @@ function TourDetailPage() {
                       <span>Tổng tiền thanh toán:</span>
                       <strong style={{ color: '#dc2626', fontSize: 16 }}>{fmt(bookingResult?.total_price || totalPrice)}</strong>
                     </div>
-                    <div>🔒 Bạn sẽ được chuyển đến cổng thanh toán bảo mật <strong>VNPay</strong> (xác thực chữ ký HMAC-SHA512).</div>
+                    <div>Bạn sẽ được chuyển đến <strong>VNPay Sandbox</strong>. Hãy dùng thông tin thẻ thử bên dưới.</div>
                     <div>⏱️ Thời gian giữ chỗ thanh toán trực tuyến: <strong>15 phút</strong>.</div>
                     <div style={{
                       marginTop: 10,
@@ -1603,7 +1527,7 @@ function TourDetailPage() {
                           }
                           throw new Error('Không nhận được đường dẫn thanh toán VNPay.');
                         } else {
-                          const res = await paymentAPI.selectCash(bookingResult.id);
+                          const res = await paymentAPI.selectCash(bookingResult.id, bookingResult.booking_code);
                           if (res.data?.booking) {
                             setBookingResult(res.data.booking);
                           }
@@ -1617,7 +1541,7 @@ function TourDetailPage() {
                     }}
                   >
                     {payMethod === 'vnpay'
-                      ? `💳 Thanh toán qua VNPay (${fmt(bookingResult?.total_price || totalPrice)})`
+                      ? `💳 Thanh toán thử (${fmt(bookingResult?.total_price || totalPrice)})`
                       : '💵 Xác nhận giữ chỗ (Trả tại văn phòng)'}
                   </button>
                 </div>
@@ -1717,7 +1641,7 @@ function TourDetailPage() {
                   </div>
                   {!user && (
                     <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed #93c5fd', color: '#047857' }}>
-                      🔑 <strong>Tài khoản tra cứu tự động:</strong> Bạn có thể đăng nhập bằng email <strong>{contactEmail}</strong> (Mật khẩu: <strong>123456</strong>) để quản lý đơn hoặc thanh toán VNPay bất kỳ lúc nào!
+                      🔑 Kiểm tra email <strong>{contactEmail}</strong> để đặt mật khẩu hoặc xác nhận đơn cần thêm vào tài khoản.
                     </div>
                   )}
                 </div>
@@ -1785,7 +1709,7 @@ function TourDetailPage() {
                   <div>📧 Chúng tôi đã gửi email xác nhận đặt tour đến: <strong>{contactEmail}</strong></div>
                   {!user && (
                     <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed #cbd5e1', color: '#047857' }}>
-                      🔑 <strong>Tài khoản đã tạo:</strong> Bạn có thể đăng nhập với email <strong>{contactEmail}</strong> và mật khẩu <strong>123456</strong> để theo dõi chuyến đi!
+                      🔑 Kiểm tra email <strong>{contactEmail}</strong> để đặt mật khẩu hoặc xác nhận đơn cần thêm vào tài khoản.
                     </div>
                   )}
                 </div>
@@ -1834,10 +1758,14 @@ function TourDetailPage() {
               {/* Card thông tin tour đang quan tâm */}
               <div className="tdp-consult-tour-card">
                 <img
-                  src={tour.thumbnail || '/placeholder-tour.jpg'}
+                  src={tour.thumbnail || TOUR_PHOTO_PLACEHOLDER}
                   alt={tour.name}
                   className="tdp-consult-tour-img"
-                  onError={(e) => { e.target.src = 'https://images.unsplash.com/photo-1507525428034-b723cf961d3e?w=200'; }}
+                  onError={(event) => {
+                    if (event.currentTarget.getAttribute('src') !== TOUR_PHOTO_PLACEHOLDER) {
+                      event.currentTarget.src = TOUR_PHOTO_PLACEHOLDER;
+                    }
+                  }}
                 />
                 <div className="tdp-consult-tour-info">
                   <div className="tdp-consult-tour-name">{tour.name}</div>
@@ -1869,7 +1797,7 @@ function TourDetailPage() {
                     <div>📧 Lịch trình chi tiết và thông tin hỗ trợ đã được gửi tới: <strong>{consultEmail}</strong></div>
                     {!user && (
                       <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed #cbd5e1', color: '#047857' }}>
-                        🔑 <strong>Tài khoản tự động:</strong> Bạn có thể đăng nhập bằng email <strong>{consultEmail}</strong> (Mật khẩu: <strong>123456</strong>) để theo dõi các phản hồi và đặt tour ưu đãi!
+                        🔑 Kiểm tra email <strong>{consultEmail}</strong> để đặt mật khẩu hoặc xác nhận yêu cầu tư vấn.
                       </div>
                     )}
                   </div>
@@ -2098,81 +2026,6 @@ function TourDetailPage() {
         </div>
       )}
 
-      {/* ══════ PHOTO GALLERY LIGHTBOX MODAL ══════ */}
-      {lightboxOpen && (
-        <div
-          className="tdp-lightbox-overlay"
-          onClick={() => setLightboxOpen(false)}
-        >
-          <div
-            className="tdp-lightbox-content"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="tdp-lightbox-header">
-              <div className="tdp-lightbox-title">
-                <span className="tdp-lightbox-counter">
-                  🖼️ Ảnh {lightboxIdx + 1} / {imgs.length}
-                </span>
-                <span className="tdp-lightbox-tourname">{tour.name}</span>
-              </div>
-              <button
-                type="button"
-                className="tdp-lightbox-close"
-                onClick={() => setLightboxOpen(false)}
-                aria-label="Đóng bộ sưu tập ảnh"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="tdp-lightbox-stage">
-              <button
-                type="button"
-                className="tdp-lightbox-nav tdp-lightbox-nav--prev"
-                onClick={() => setLightboxIdx((lightboxIdx - 1 + imgs.length) % imgs.length)}
-                aria-label="Ảnh trước"
-              >
-                ‹
-              </button>
-
-              <div className="tdp-lightbox-img-wrap">
-                <img
-                  src={imgs[lightboxIdx]}
-                  alt={`${tour.name} - Ảnh ${lightboxIdx + 1}`}
-                  className="tdp-lightbox-img"
-                  onError={(e) => handleImgError(e, lightboxIdx)}
-                />
-              </div>
-
-              <button
-                type="button"
-                className="tdp-lightbox-nav tdp-lightbox-nav--next"
-                onClick={() => setLightboxIdx((lightboxIdx + 1) % imgs.length)}
-                aria-label="Ảnh tiếp theo"
-              >
-                ›
-              </button>
-            </div>
-
-            <div className="tdp-lightbox-thumbs">
-              {imgs.map((thumbUrl, i) => (
-                <button
-                  type="button"
-                  key={i}
-                  className={`tdp-lightbox-thumb-btn ${i === lightboxIdx ? 'active' : ''}`}
-                  onClick={() => setLightboxIdx(i)}
-                >
-                  <img
-                    src={thumbUrl}
-                    alt={`Thumb ${i + 1}`}
-                    onError={(e) => handleImgError(e, i)}
-                  />
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
     </>
   );
 }

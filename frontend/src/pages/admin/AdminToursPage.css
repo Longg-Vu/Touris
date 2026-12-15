@@ -34,7 +34,7 @@
 .atp-search-wrap {
   position: relative;
   flex: 1;
-  min-width: 260px;
+  min-width: min(260px, 100%);
 }
 .atp-search-icon {
   position: absolute;
@@ -61,7 +61,7 @@
 }
 
 /* ── Filter tabs ────────────────────────────────────────── */
-.atp-filter-tabs { display: flex; gap: 0.35rem; }
+.atp-filter-tabs { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 .atp-filter-tab {
   padding: 0.55rem 0.875rem;
   border: 1.5px solid #e2e8f0;
@@ -301,6 +301,12 @@
   grid-template-columns: 1fr 1fr;
   gap: 1rem;
   padding: 1.25rem 1.5rem 1.5rem;
+}
+
+@media (max-width: 600px) {
+  .atm-modal { max-height: calc(100dvh - 24px); }
+  .atm-form { grid-template-columns: minmax(0, 1fr); }
+  .atp-search { font-size: 16px; }
 }
 
 .atm-field { display: flex; flex-direction: column; gap: 0.35rem; }

@@ -100,7 +100,7 @@
 .aup-search-wrap {
   position: relative;
   flex: 1;
-  min-width: 250px;
+  min-width: min(250px, 100%);
 }
 .aup-search-icon {
   position: absolute;
@@ -533,6 +533,12 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 1rem;
+}
+
+@media (max-width: 600px) {
+  .aup-modal { max-height: calc(100dvh - 24px); }
+  .aup-form-row { grid-template-columns: minmax(0, 1fr); }
+  .aup-search-input { font-size: 16px; }
 }
 .aup-form-group {
   display: flex;

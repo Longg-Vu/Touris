@@ -50,6 +50,7 @@ voice/
 # Ảnh biểu đồ báo cáo & kịch bản/file Word demo đồ án
 bieu_do_bao_cao/
 docs/demo/
+TRIEN_KHAI_TOURISM.md
 *.docx
 *.doc
 *.pdf

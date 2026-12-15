@@ -1,0 +1,31 @@
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	@django path /api /api/* /django-admin /django-admin/*
+	handle @django {
+		reverse_proxy backend:8000
+	}
+
+	handle_path /static/* {
+		root * /srv/static
+		file_server
+	}
+
+	handle_path /media/* {
+		root * /srv/media
+		header X-Content-Type-Options nosniff
+		file_server
+	}
+
+	# Thiếu file JavaScript/CSS cần trả 404 như các tệp tĩnh khác.
+	handle /assets/* {
+		root * /srv/frontend
+		file_server
+	}
+
+	handle {
+		root * /srv/frontend
+		try_files {path} /index.html
+		file_server
+	}
+}

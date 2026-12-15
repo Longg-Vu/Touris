@@ -1,20 +1,20 @@
 from django.core.management.base import BaseCommand
 from django.contrib.auth import get_user_model
+from django.conf import settings
 from tours.models import Category, Destination, Tour
 
 User = get_user_model()
 
 
 class Command(BaseCommand):
-    help = 'Nạp dữ liệu mẫu ban đầu cho Điểm đến, Danh mục, Tour từ Klook và tạo tài khoản Admin'
+    help = 'Nạp dữ liệu mẫu cho điểm đến, danh mục và tour. Chỉ tạo tài khoản demo ở môi trường phát triển.'
 
     def handle(self, *args, **options):
         import sys
         if hasattr(sys.stdout, 'reconfigure'):
             sys.stdout.reconfigure(encoding='utf-8')
 
-        # 1. Tạo Superuser nếu chưa có
-        if not User.objects.filter(username='admin').exists():
+        if not settings.PRODUCTION and not User.objects.filter(username='admin').exists():
             User.objects.create_superuser(
                 username='admin',
                 email='admin@tourism.vn',
@@ -23,7 +23,7 @@ class Command(BaseCommand):
                 last_name='Tourism'
             )
             self.stdout.write(self.style.SUCCESS("[OK] Created superuser: admin / admin123"))
-        else:
+        elif not settings.PRODUCTION:
             self.stdout.write("[INFO] Superuser 'admin' already exists.")
 
         # Dọn dẹp Komodo và Bali nếu có trong CSDL (vì không thuộc Việt Nam)

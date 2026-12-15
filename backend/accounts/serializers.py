@@ -289,7 +289,4 @@ class AdminUserUpdateSerializer(serializers.ModelSerializer):
 
 
 class AdminResetUserPasswordSerializer(serializers.Serializer):
-    """Serializer đặt lại mật khẩu của người dùng bởi Admin (mặc định 123456 nếu không nhập)."""
-    new_password = serializers.CharField(required=False, allow_blank=True, default='123456', write_only=True, min_length=6)
-
-
+    email = serializers.EmailField(required=False, allow_blank=True)

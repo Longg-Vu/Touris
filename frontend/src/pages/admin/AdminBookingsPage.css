@@ -35,7 +35,7 @@
 .abm-search-wrap {
   position: relative;
   flex: 1;
-  min-width: 280px;
+  min-width: min(280px, 100%);
 }
 
 .abm-search-icon {
@@ -473,6 +473,12 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 0.75rem;
+}
+
+@media (max-width: 600px) {
+  .abm-modal { max-height: calc(100dvh - 24px); }
+  .abm-modal-grid { grid-template-columns: minmax(0, 1fr); }
+  .abm-search { font-size: 16px; }
 }
 
 .abm-modal-field {

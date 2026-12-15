@@ -1,3 +1,4 @@
+import { useRef, useState } from 'react';
 import { NavLink, useNavigate, Navigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import NotificationBell from './NotificationBell';
@@ -9,8 +10,16 @@ import './AdminLayout.css';
  * Tự redirect về trang chủ nếu không phải Admin/Staff.
  */
 function AdminLayout({ children, title }) {
-  const { user, isAdmin, isStaff, canAccessAdmin, loading } = useAuth();
+  const { user, isAdmin, canAccessAdmin, loading } = useAuth();
   const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuToggleRef = useRef(null);
+  const menuCloseRef = useRef(null);
+
+  function closeMenu() {
+    setMenuOpen(false);
+    menuToggleRef.current?.focus();
+  }
 
   // Đang tải thông tin user → chưa biết quyền, chờ
   if (loading) return null;
@@ -42,9 +51,12 @@ function AdminLayout({ children, title }) {
       ];
 
   return (
-    <div className="admin-layout">
+    <div className="admin-layout" onKeyDown={(event) => {
+      if (menuOpen && event.key === 'Escape') closeMenu();
+    }}>
+      {menuOpen && <button type="button" tabIndex={-1} className="admin-menu-backdrop" onClick={closeMenu} aria-label="Đóng điều hướng quản trị" />}
       {/* ── Sidebar ─────────────────────────────────────── */}
-      <aside className="admin-sidebar">
+      <aside id="admin-navigation" className={`admin-sidebar${menuOpen ? ' is-open' : ''}`}>
         <div className="admin-sidebar-header">
           <div className="admin-sidebar-logo">
             <span className="admin-sidebar-logo-icon">🌍</span>
@@ -55,15 +67,17 @@ function AdminLayout({ children, title }) {
               </div>
             </div>
           </div>
+          <button type="button" className="admin-menu-close" ref={menuCloseRef} onClick={closeMenu} aria-label="Đóng điều hướng quản trị">×</button>
         </div>
 
-        <nav className="admin-sidebar-nav">
+        <nav className="admin-sidebar-nav" aria-label="Điều hướng quản trị">
           <div className="admin-sidebar-section-label">ĐIỀU HƯỚNG</div>
           {navItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               end={item.end}
+              onClick={() => setMenuOpen(false)}
               className={({ isActive }) =>
                 `admin-sidebar-link ${isActive ? 'active' : ''}`
               }
@@ -102,6 +116,20 @@ function AdminLayout({ children, title }) {
       <main className="admin-main">
         <header className="admin-main-header">
           <div className="admin-main-header-left">
+            <button
+              type="button"
+              ref={menuToggleRef}
+              className="admin-menu-toggle"
+              aria-controls="admin-navigation"
+              aria-expanded={menuOpen}
+              aria-label="Mở điều hướng quản trị"
+              onClick={() => {
+                setMenuOpen(true);
+                requestAnimationFrame(() => menuCloseRef.current?.focus());
+              }}
+            >
+              <span aria-hidden="true">☰</span>
+            </button>
             <h1 className="admin-main-title">{title || 'Hệ thống Quản trị'}</h1>
           </div>
           <div className="admin-main-header-right">

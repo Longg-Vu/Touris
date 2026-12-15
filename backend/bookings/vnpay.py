@@ -45,13 +45,10 @@ def is_vnpay_configured():
 
 def get_client_ip(request):
     """Lấy địa chỉ IPv4 hợp lệ của khách (VNPay không chấp nhận IPv6 ::1)."""
-    x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR', '')
-    if x_forwarded_for:
-        ip = x_forwarded_for.split(',')[0].strip()
-    else:
-        ip = (request.META.get('REMOTE_ADDR') or '').strip()
+    from tourism_backend.throttling import get_request_ip
 
-    if not ip or ':' in ip:
+    ip = get_request_ip(request)
+    if not ip or ip == 'unknown' or ':' in ip:
         return '127.0.0.1'
     return ip
 

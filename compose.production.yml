@@ -1,0 +1,79 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: tourism_db
+      POSTGRES_USER: tourism
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in the production env file}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tourism -d tourism_db"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    volumes:
+      - db_data:/var/lib/postgresql/data
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      TOURISM_ENV: production
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in the production env file}
+      ALLOWED_HOSTS: ${SITE_ADDRESS:?Set SITE_ADDRESS to the public hostname}
+      FRONTEND_URL: https://${SITE_ADDRESS}
+      BACKEND_URL: https://${SITE_ADDRESS}
+      DB_NAME: tourism_db
+      DB_USER: tourism
+      DB_HOST: db
+      DB_PASSWORD: ${DB_PASSWORD}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      EMAIL_HOST: ${EMAIL_HOST:-smtp.gmail.com}
+      EMAIL_PORT: ${EMAIL_PORT:-587}
+      EMAIL_USE_TLS: ${EMAIL_USE_TLS:-True}
+      EMAIL_USE_SSL: ${EMAIL_USE_SSL:-False}
+      EMAIL_HOST_USER: ${EMAIL_HOST_USER:-}
+      EMAIL_HOST_PASSWORD: ${EMAIL_HOST_PASSWORD:-}
+      DEFAULT_FROM_EMAIL: ${DEFAULT_FROM_EMAIL:-}
+      VNPAY_TMN_CODE: ${VNPAY_TMN_CODE:-}
+      VNPAY_HASH_SECRET: ${VNPAY_HASH_SECRET:-}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        python manage.py migrate --noinput
+        python manage.py collectstatic --noinput
+        exec gunicorn tourism_backend.wsgi:application --bind 0.0.0.0:8000 --workers 2 --threads 2
+    volumes:
+      - media:/app/media
+      - static:/app/staticfiles
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        VITE_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    restart: unless-stopped
+    depends_on:
+      - backend
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - media:/srv/media:ro
+      - static:/srv/static:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  db_data:
+  media:
+  static:
+  caddy_data:
+  caddy_config:

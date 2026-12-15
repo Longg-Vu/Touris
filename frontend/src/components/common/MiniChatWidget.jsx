@@ -208,6 +208,8 @@ export default function MiniChatWidget({ currentTour = null }) {
         type="button"
         className={`mc-floating-btn ${isOpen ? 'active' : ''}`}
         onClick={toggleChat}
+        aria-label={isOpen ? 'Đóng hỗ trợ trực tuyến' : 'Mở hỗ trợ trực tuyến'}
+        aria-expanded={isOpen}
         title="Chat trực tuyến 24/7 với Tourism Assistant"
       >
         <span className="mc-pulse-ring" />

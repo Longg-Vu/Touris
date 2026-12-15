@@ -4,11 +4,17 @@ BOOKINGS APP - Serializers
 Chuyển đổi Booking object ↔ JSON để giao tiếp với frontend.
 """
 
+import logging
 import re
 import unicodedata
 from rest_framework import serializers
+from django.conf import settings
+from accounts.guest_access import get_guest_account, guest_account_email
 from .models import Booking, ConsultationRequest, PaymentTransaction
 from tours.models import Tour
+
+
+logger = logging.getLogger(__name__)
 
 
 def normalize_and_validate_person_name(raw_value, empty_msg='Vui lòng nhập họ và tên liên hệ.', max_len=100):
@@ -185,8 +191,7 @@ class BookingCreateSerializer(serializers.ModelSerializer):
         contact_phone = str(validated_data.get('contact_phone', '')).strip()
         contact_email = str(validated_data.get('contact_email', '')).strip().lower()
 
-        new_account_created = False
-        initial_password = '123456'
+        guest_account = None
 
         # ── Khóa bản ghi Tour (Row-level Lock: SELECT ... FOR UPDATE) trong Transaction ──
         # Sức chứa được tính RIÊNG CHO TỪNG NGÀY KHỞI HÀNH (travel_date):
@@ -230,39 +235,7 @@ class BookingCreateSerializer(serializers.ModelSerializer):
                     user.phone = contact_phone
                     user.save(update_fields=['phone'])
             elif contact_email:
-                # Khách vãng lai: Kiểm tra xem tài khoản email đã tồn tại hay chưa
-                from django.contrib.auth import get_user_model
-                User = get_user_model()
-                existing_user = User.objects.filter(email__iexact=contact_email).first()
-                if existing_user:
-                    user = existing_user
-                else:
-                    # Tự động tạo tài khoản mới cho khách vãng lai để lần sau đăng nhập được
-                    try:
-                        base_uname = contact_email.split('@')[0]
-                        uname = base_uname
-                        counter = 1
-                        while User.objects.filter(username__iexact=uname).exists():
-                            uname = f"{base_uname}{counter}"
-                            counter += 1
-
-                        name_parts = contact_name.split()
-                        last_name = name_parts[0] if len(name_parts) > 1 else ''
-                        first_name = " ".join(name_parts[1:]) if len(name_parts) > 1 else contact_name
-
-                        new_user = User.objects.create_user(
-                            username=uname,
-                            email=contact_email,
-                            first_name=first_name,
-                            last_name=last_name,
-                            phone=contact_phone,
-                        )
-                        new_user.set_password(initial_password)
-                        new_user.save()
-                        user = new_user
-                        new_account_created = True
-                    except Exception:
-                        user = None
+                guest_account = get_guest_account(contact_email, contact_name, contact_phone)
 
             from datetime import timedelta
             from django.conf import settings
@@ -289,13 +262,13 @@ class BookingCreateSerializer(serializers.ModelSerializer):
 
         # Gửi email thông báo đặt tour sau khi đã nhả khóa DB Transaction
         try:
-            self.send_booking_confirmation_email(booking, new_account_created, initial_password)
+            self.send_booking_confirmation_email(booking, guest_account)
         except Exception:
-            pass
+            logger.exception('Không gửi được email xác nhận đơn %s', booking.pk)
 
         return booking
 
-    def send_booking_confirmation_email(self, booking, new_account_created=False, initial_password=None):
+    def send_booking_confirmation_email(self, booking, guest_account=None):
         """Gửi email xác nhận đặt tour và thông tin tài khoản cho khách hàng."""
         if not booking.contact_email:
             return
@@ -304,26 +277,7 @@ class BookingCreateSerializer(serializers.ModelSerializer):
         from django.core.mail import EmailMultiAlternatives
 
         price_fmt = f"{int(booking.total_price):,} ₫".replace(',', '.')
-        account_section_html = ""
-        account_section_text = ""
-
-        if new_account_created and booking.user and initial_password:
-            account_section_html = f"""
-            <div style="background: #eef2ff; border: 1.5px solid #c7d2fe; border-radius: 8px; padding: 16px; margin: 18px 0;">
-              <h3 style="color: #4338ca; margin: 0 0 8px; font-size: 15px;">🔐 Thông tin tài khoản đăng nhập của bạn</h3>
-              <p style="color: #374151; font-size: 13px; margin: 0 0 8px; line-height: 1.5;">
-                Hệ thống đã tự động kích hoạt tài khoản để bạn có thể theo dõi đơn hàng và thuận tiện đặt tour cho những lần sau:
-              </p>
-              <div style="font-size: 13px; color: #1e293b; line-height: 1.8;">
-                <div><strong>Tên đăng nhập / Email:</strong> <code style="background: #ffffff; padding: 2px 6px; border-radius: 4px; color: #4338ca;">{booking.user.username}</code> ({booking.contact_email})</div>
-                <div><strong>Mật khẩu ban đầu:</strong> <span style="background: #ffffff; padding: 2px 8px; border-radius: 4px; font-weight: 700; color: #4f46e5; letter-spacing: 1px;">{initial_password}</span></div>
-              </div>
-              <p style="color: #6b7280; font-size: 12px; margin: 8px 0 0;">
-                💡 Bạn có thể đăng nhập tại <a href="http://localhost:5173" style="color: #4f46e5; font-weight: 600;">http://localhost:5173</a> và đổi lại mật khẩu bất kỳ lúc nào.
-              </p>
-            </div>
-            """
-            account_section_text = f"\nThông tin tài khoản đăng nhập:\nTên đăng nhập: {booking.user.username}\nMật khẩu: {initial_password}\n"
+        account_section_text, account_section_html = guest_account_email(guest_account, booking.contact_email)
 
         html_content = f"""
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
@@ -364,7 +318,7 @@ class BookingCreateSerializer(serializers.ModelSerializer):
             </div>
 
             <div style="text-align: center; margin-top: 24px;">
-              <a href="http://localhost:5173" style="background: #4f46e5; color: #ffffff; padding: 10px 22px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600; display: inline-block;">
+              <a href="{settings.FRONTEND_URL}" style="background: #4f46e5; color: #ffffff; padding: 10px 22px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600; display: inline-block;">
                 Truy cập Website Tourism →
               </a>
             </div>
@@ -383,7 +337,7 @@ Ngày khởi hành: {booking.travel_date}
 Tổng tiền: {price_fmt}
 {account_section_text}
 Thông tin chuyển khoản: MB Bank - STK: 0797268696 - Cú pháp: BOOKING {booking.id}
-Website: http://localhost:5173
+Website: {settings.FRONTEND_URL}
 """
 
         subject = f"[Tourism] Xác nhận đặt tour: {booking.tour.name} - Mã đơn #{booking.id}"
@@ -664,8 +618,7 @@ class ConsultationCreateSerializer(serializers.ModelSerializer):
         contact_email = validated_data.get('email', '').strip().lower()
 
         user = None
-        new_account_created = False
-        initial_password = '123456'
+        guest_account = None
 
         # 1. Xác định hoặc tạo tài khoản khách hàng
         if request and hasattr(request, 'user') and request.user.is_authenticated:
@@ -674,40 +627,7 @@ class ConsultationCreateSerializer(serializers.ModelSerializer):
                 user.phone = contact_phone
                 user.save(update_fields=['phone'])
         elif contact_email:
-            from django.contrib.auth import get_user_model
-            User = get_user_model()
-            existing_user = User.objects.filter(email__iexact=contact_email).first()
-            if existing_user:
-                user = existing_user
-                if contact_phone and not user.phone:
-                    user.phone = contact_phone
-                    user.save(update_fields=['phone'])
-            else:
-                try:
-                    base_uname = contact_email.split('@')[0]
-                    uname = base_uname
-                    counter = 1
-                    while User.objects.filter(username__iexact=uname).exists():
-                        uname = f"{base_uname}{counter}"
-                        counter += 1
-
-                    name_parts = contact_name.split()
-                    last_name = name_parts[0] if len(name_parts) > 1 else ''
-                    first_name = " ".join(name_parts[1:]) if len(name_parts) > 1 else contact_name
-
-                    new_user = User.objects.create_user(
-                        username=uname,
-                        email=contact_email,
-                        first_name=first_name,
-                        last_name=last_name,
-                        phone=contact_phone,
-                    )
-                    new_user.set_password(initial_password)
-                    new_user.save()
-                    user = new_user
-                    new_account_created = True
-                except Exception:
-                    user = None
+            guest_account = get_guest_account(contact_email, contact_name, contact_phone)
 
         # 2. Smart Assignment: Tour thuộc HDV nào thì tự động gán cho HDV đó
         assigned_to = None
@@ -723,13 +643,13 @@ class ConsultationCreateSerializer(serializers.ModelSerializer):
 
         # 3. Gửi email xác nhận đã tiếp nhận yêu cầu tư vấn
         try:
-            self.send_consultation_confirmation_email(consultation, new_account_created, initial_password)
+            self.send_consultation_confirmation_email(consultation, guest_account)
         except Exception:
-            pass
+            logger.exception('Không gửi được email xác nhận yêu cầu tư vấn %s', consultation.pk)
 
         return consultation
 
-    def send_consultation_confirmation_email(self, consultation, new_account_created=False, initial_password=None):
+    def send_consultation_confirmation_email(self, consultation, guest_account=None):
         """Gửi email xác nhận tiếp nhận yêu cầu tư vấn và thông tin tài khoản nếu mới tạo."""
         if not consultation.email:
             return
@@ -740,26 +660,7 @@ class ConsultationCreateSerializer(serializers.ModelSerializer):
         tour_name = consultation.tour.name if consultation.tour else "Dịch vụ tour du lịch"
         tour_destination = consultation.tour.destination.name if (consultation.tour and consultation.tour.destination) else "Việt Nam"
 
-        account_section_html = ""
-        account_section_text = ""
-
-        if new_account_created and consultation.user and initial_password:
-            account_section_html = f"""
-            <div style="background: #eef2ff; border: 1.5px solid #c7d2fe; border-radius: 8px; padding: 16px; margin: 18px 0;">
-              <h3 style="color: #4338ca; margin: 0 0 8px; font-size: 15px;">🔐 Thông tin tài khoản dành riêng cho bạn</h3>
-              <p style="color: #374151; font-size: 13px; margin: 0 0 8px; line-height: 1.5;">
-                Chúng tôi đã kích hoạt tài khoản thành viên để bạn có thể theo dõi yêu cầu tư vấn và lịch trình tour thuận tiện:
-              </p>
-              <div style="font-size: 13px; color: #1e293b; line-height: 1.8;">
-                <div><strong>Tên đăng nhập / Email:</strong> <code style="background: #ffffff; padding: 2px 6px; border-radius: 4px; color: #4338ca;">{consultation.user.username}</code> ({consultation.email})</div>
-                <div><strong>Mật khẩu ban đầu:</strong> <span style="background: #ffffff; padding: 2px 8px; border-radius: 4px; font-weight: 700; color: #4f46e5; letter-spacing: 1px;">{initial_password}</span></div>
-              </div>
-              <p style="color: #6b7280; font-size: 12px; margin: 8px 0 0;">
-                💡 Bạn có thể đăng nhập tại website để đổi mật khẩu và xem các ưu đãi đặc quyền.
-              </p>
-            </div>
-            """
-            account_section_text = f"\nThông tin tài khoản đăng nhập:\nTên đăng nhập: {consultation.user.username}\nMật khẩu: {initial_password}\n"
+        account_section_text, account_section_html = guest_account_email(guest_account, consultation.email)
 
         html_content = f"""
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
@@ -816,7 +717,7 @@ Hotline: 1900 6868
 
         msg = EmailMultiAlternatives(subject, text_content, from_email, [to_email])
         msg.attach_alternative(html_content, "text/html")
-        msg.send(fail_silently=True)
+        msg.send(fail_silently=False)
 
 
 class ConsultationCustomerSerializer(serializers.ModelSerializer):

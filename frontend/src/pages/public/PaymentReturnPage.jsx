@@ -85,13 +85,13 @@ export default function PaymentReturnPage() {
         ) : isSuccess ? (
           <>
             <div className="prp-icon prp-icon--success">✅</div>
-            <h1 className="prp-title prp-title--success">Thanh toán thành công!</h1>
+            <h1 className="prp-title prp-title--success">Thanh toán thử thành công!</h1>
             <p className="prp-subtitle">
               {result.message || 'Đơn đặt tour của bạn đã được xác nhận và vé điện tử đã được gửi về email.'}
             </p>
 
             <div className="prp-receipt">
-              <div className="prp-receipt-title">🧾 Biên lai giao dịch VNPay</div>
+              <div className="prp-receipt-title">🧾 Kết quả giao dịch thử VNPay Sandbox</div>
               <div className="prp-row">
                 <span>Mã đơn đặt tour</span>
                 <strong>#{booking?.id} {booking?.booking_code ? `(${booking.booking_code})` : ''}</strong>

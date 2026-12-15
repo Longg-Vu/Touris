@@ -31,8 +31,9 @@ export default function MyBookingsPage() {
   const [cancelId, setCancelId]       = useState(null);
   const [filter, setFilter]           = useState('all');
 
-  // Tra cứu đơn khách vãng lai qua SĐT hoặc mã đơn
-  const [lookupQuery, setLookupQuery]     = useState('');
+  const [lookupPhone, setLookupPhone]     = useState('');
+  const [lookupCode, setLookupCode]       = useState('');
+  const [lookupResult, setLookupResult]   = useState(null);
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupError, setLookupError]     = useState('');
 
@@ -73,32 +74,21 @@ export default function MyBookingsPage() {
     }
   }, [user]);
 
-  // Xử lý tra cứu đơn qua SĐT hoặc mã đơn
   const handleLookup = async (e) => {
     e.preventDefault();
-    const q = lookupQuery.trim();
-    if (!q) {
-      setLookupError('Vui lòng nhập số điện thoại hoặc mã đơn để tra cứu.');
-      return;
-    }
     setLookupLoading(true);
     setLookupError('');
+    setLookupResult(null);
     try {
-      const res = await bookingAPI.lookup({ phone: q, code: q });
-      const found = res.data?.results || [];
-      if (found.length === 0) {
-        setLookupError(`Không tìm thấy đơn đặt tour nào khớp với "${q}".`);
+      const res = await bookingAPI.lookup({ phone: lookupPhone.trim(), code: lookupCode.trim() });
+      const booking = res.data?.results?.[0];
+      if (booking) {
+        setLookupResult(booking);
       } else {
-        setBookings(found);
-        // Lưu các đơn tìm thấy vào localStorage để lần sau mở lại xem được ngay
-        try {
-          const local = JSON.parse(localStorage.getItem('guest_bookings') || '[]');
-          const merged = [...found, ...local.filter(lb => !found.some(fb => fb.id === lb.id))];
-          localStorage.setItem('guest_bookings', JSON.stringify(merged));
-        } catch {}
+        setLookupError('Không tìm thấy đơn khớp với số điện thoại và mã đơn.');
       }
-    } catch {
-      setLookupError('Có lỗi xảy ra khi tra cứu. Vui lòng thử lại sau.');
+    } catch (err) {
+      setLookupError(err.response?.data?.error || 'Chưa tra cứu được đơn. Vui lòng thử lại.');
     } finally {
       setLookupLoading(false);
     }
@@ -207,7 +197,7 @@ export default function MyBookingsPage() {
             <p style={{ margin: '0 auto 22px', fontSize: 14.5, color: '#475569', lineHeight: 1.65, maxWidth: 520 }}>
               Để bảo mật thông tin cá nhân và vé điện tử, mỗi tài khoản có danh sách đơn đặt riêng biệt.
               <br />
-              💡 <strong>Nếu bạn vừa đặt tour không cần đăng nhập (Khách vãng lai):</strong> Hệ thống đã tự động kích hoạt tài khoản và gửi <strong>Tên đăng nhập / Email + Mật khẩu (123456)</strong> vào hộp thư Email của bạn!
+              Nếu vừa đặt tour với tư cách khách vãng lai, hãy mở email xác nhận để đặt mật khẩu hoặc thêm đơn vào tài khoản.
             </p>
             <div style={{ display: 'flex', justifyContent: 'center', gap: 12, flexWrap: 'wrap' }}>
               <button
@@ -243,6 +233,18 @@ export default function MyBookingsPage() {
                 🌍 Khám phá các Tour
               </Link>
             </div>
+            <form onSubmit={handleLookup} className="mb-guest-lookup">
+              <h3>Tra cứu đơn đặt tour</h3>
+              <label>Số điện thoại liên hệ
+                <input type="tel" value={lookupPhone} onChange={e => setLookupPhone(e.target.value)} required />
+              </label>
+              <label>Mã đơn đặt tour
+                <input value={lookupCode} onChange={e => setLookupCode(e.target.value)} required />
+              </label>
+              <button type="submit" disabled={lookupLoading}>{lookupLoading ? 'Đang tra cứu…' : 'Tra cứu'}</button>
+              {lookupError && <p role="alert">{lookupError}</p>}
+              {lookupResult && <p role="status">Đơn <strong>{lookupResult.booking_code}</strong> – {lookupResult.status_display} – {lookupResult.payment_status_display}</p>}
+            </form>
           </div>
         ) : (
           <>
@@ -429,7 +431,7 @@ export default function MyBookingsPage() {
                         }}
                         onClick={() => handlePayWithVNPay(booking)}
                       >
-                        {payingBookingId === booking.id ? '⏳ Đang chuyển sang VNPay...' : '💳 Thanh toán qua VNPay'}
+                        {payingBookingId === booking.id ? '⏳ Đang chuyển sang VNPay Sandbox...' : '💳 Thanh toán thử qua VNPay'}
                       </button>
                     )}
                     {booking.status === 'completed' && (

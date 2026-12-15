@@ -71,6 +71,26 @@
   min-height: 580px;
 }
 
+@media (max-width: 1120px) {
+  .alc-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+    height: auto;
+  }
+
+  .alc-workspace .alc-sidebar { max-height: min(40dvh, 360px); }
+  .alc-workspace .alc-chat-pane { min-height: 280px; height: min(70dvh, 560px); }
+}
+
+@media (max-width: 600px) {
+  .alc-container { padding: 0; }
+  .alc-stat-badges,
+  .alc-chat-pane .alc-chat-header,
+  .alc-chat-pane .alc-chat-header-meta { flex-wrap: wrap; gap: 8px; }
+  .alc-container .alc-search-bar input,
+  .alc-container .alc-reply-input { font-size: 16px; min-width: 0; }
+}
+
 /* ── Cột trái: Sidebar danh sách session ── */
 .alc-sidebar {
   background: #ffffff;

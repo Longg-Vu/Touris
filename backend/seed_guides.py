@@ -8,6 +8,11 @@ import django
 os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'tourism_backend.settings')
 django.setup()
 
+from django.conf import settings
+
+if settings.PRODUCTION:
+    raise SystemExit('Không chạy seed_guides.py trên production: script tạo tài khoản HDV mật khẩu mặc định yếu.')
+
 from accounts.models import User
 from tours.models import Destination, Tour
 

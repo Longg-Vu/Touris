@@ -1,4 +1,4 @@
-Django>=4.2,<5.0
+Django>=5.2,<5.3
 djangorestframework>=3.14
 djangorestframework-simplejwt>=5.3
 django-cors-headers>=4.3
@@ -8,3 +8,4 @@ python-dotenv>=1.0
 Pillow>=10.0
 google-auth>=2.23.0
 requests>=2.31.0
+gunicorn>=23,<24; sys_platform != "win32"

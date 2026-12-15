@@ -1,19 +1,17 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { GoogleLogin } from '@react-oauth/google';
+import { GoogleLogin, useGoogleOAuth } from '@react-oauth/google';
 import { useAuth } from '../../context/AuthContext';
 import './AuthModal.css';
 
 /* ── helpers ─────────────────────────────────────── */
 const TRAVEL_IMAGE =
   'https://images.unsplash.com/photo-1528127269322-539801943592?w=800&q=85';
-const HAS_GOOGLE_CLIENT_ID = Boolean(
-  (import.meta.env.VITE_GOOGLE_CLIENT_ID || '392835893354-su3glrrmq6vjlncef8bigi24b2fqajm7.apps.googleusercontent.com').trim()
-);
 
 /* ── main component ──────────────────────────────── */
 export default function AuthModal({ defaultTab = 'login' }) {
   const { closeAuthModal, login, register, googleLogin } = useAuth();
+  const { clientId } = useGoogleOAuth();
   const navigate = useNavigate();
 
   const [tab, setTab]               = useState(defaultTab); // 'login' | 'register'
@@ -240,36 +238,23 @@ export default function AuthModal({ defaultTab = 'login' }) {
               <p className="auth-subheading">Đăng nhập để tiếp tục khám phá</p>
 
               {/* Google */}
-              <div style={{ marginBottom: 16 }}>
-                {HAS_GOOGLE_CLIENT_ID ? (
-                  <GoogleLogin
-                    onSuccess={handleGoogleSuccess}
-                    onError={handleGoogleError}
-                    text="signin_with"
-                    shape="rectangular"
-                    theme="outline"
-                    size="large"
-                    width="100%"
-                    locale="vi"
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setGlobalError('Vui lòng điền mã GOOGLE_CLIENT_ID vào file frontend/.env và backend/.env rồi khởi động lại server.')}
-                    style={{
-                      width: '100%', padding: '10px 16px', borderRadius: 6,
-                      border: '1px solid #dadce0', background: '#fff', color: '#3c4043',
-                      fontSize: 14, fontWeight: 500, cursor: 'pointer',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10
-                    }}
-                  >
-                    <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" width="18" height="18" />
-                    <span>Đăng nhập bằng Google</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="auth-divider">hoặc đăng nhập bằng email</div>
+              {clientId && (
+                <>
+                  <div style={{ marginBottom: 16 }}>
+                    <GoogleLogin
+                      onSuccess={handleGoogleSuccess}
+                      onError={handleGoogleError}
+                      text="signin_with"
+                      shape="rectangular"
+                      theme="outline"
+                      size="large"
+                      width="100%"
+                      locale="vi"
+                    />
+                  </div>
+                  <div className="auth-divider">hoặc đăng nhập bằng email</div>
+                </>
+              )}
 
               <form onSubmit={handleLogin} noValidate>
                 {/* Username */}
@@ -329,7 +314,9 @@ export default function AuthModal({ defaultTab = 'login' }) {
                     color: '#1e40af',
                     lineHeight: 1.5
                   }}>
-                    💡 <strong>Hỗ trợ lấy lại mật khẩu:</strong> Bạn có thể bấm <strong>Đăng nhập bằng Google</strong> (nếu dùng cùng Gmail), hoặc nhắn qua khung <strong>Chat 24/7</strong> / gọi Hotline <strong>1900 6868</strong> để Quản trị viên cấp lại mật khẩu mới qua Email ngay lập tức!
+                    💡 <strong>Hỗ trợ lấy lại mật khẩu:</strong>{' '}
+                    {clientId && <>Bạn có thể bấm <strong>Đăng nhập bằng Google</strong> nếu dùng cùng email. </>}
+                    Liên hệ quản trị viên qua khung <strong>Chat 24/7</strong> hoặc hotline <strong>1900 6868</strong> để nhận liên kết đặt lại mật khẩu qua email.
                   </div>
                 )}
 
@@ -357,36 +344,23 @@ export default function AuthModal({ defaultTab = 'login' }) {
               <p className="auth-subheading">Tham gia cùng hàng nghìn du khách</p>
 
               {/* Google */}
-              <div style={{ marginBottom: 16 }}>
-                {HAS_GOOGLE_CLIENT_ID ? (
-                  <GoogleLogin
-                    onSuccess={handleGoogleSuccess}
-                    onError={handleGoogleError}
-                    text="signup_with"
-                    shape="rectangular"
-                    theme="outline"
-                    size="large"
-                    width="100%"
-                    locale="vi"
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setGlobalError('Vui lòng điền mã GOOGLE_CLIENT_ID vào file frontend/.env và backend/.env rồi khởi động lại server.')}
-                    style={{
-                      width: '100%', padding: '10px 16px', borderRadius: 6,
-                      border: '1px solid #dadce0', background: '#fff', color: '#3c4043',
-                      fontSize: 14, fontWeight: 500, cursor: 'pointer',
-                      display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10
-                    }}
-                  >
-                    <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google" width="18" height="18" />
-                    <span>Đăng ký bằng Google</span>
-                  </button>
-                )}
-              </div>
-
-              <div className="auth-divider">hoặc đăng ký bằng email</div>
+              {clientId && (
+                <>
+                  <div style={{ marginBottom: 16 }}>
+                    <GoogleLogin
+                      onSuccess={handleGoogleSuccess}
+                      onError={handleGoogleError}
+                      text="signup_with"
+                      shape="rectangular"
+                      theme="outline"
+                      size="large"
+                      width="100%"
+                      locale="vi"
+                    />
+                  </div>
+                  <div className="auth-divider">hoặc đăng ký bằng email</div>
+                </>
+              )}
 
               <form onSubmit={handleRegister} noValidate>
                 {/* Full name row */}

@@ -621,12 +621,15 @@
 
 /* ── Responsive ─────────────────────────────────────────── */
 @media (max-width: 640px) {
+  .fav-container { padding-inline: 14px; }
+  .fav-header-left { min-width: 0; }
   .fav-header {
     flex-direction: column;
     align-items: stretch;
   }
   .fav-header-actions {
     justify-content: space-between;
+    flex-wrap: wrap;
   }
   .fav-grid {
     grid-template-columns: 1fr;

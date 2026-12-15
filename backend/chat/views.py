@@ -1,10 +1,11 @@
 import uuid
 from django.db.models import Q, Count
 from rest_framework import viewsets, status, permissions
-from rest_framework.decorators import api_view, permission_classes, action
+from rest_framework.decorators import api_view, permission_classes, throttle_classes, action
 from rest_framework.response import Response
 
 from accounts.permissions import IsStaffOrSuperUser
+from tourism_backend.throttling import ChatPollRateThrottle, ChatWriteRateThrottle
 from tours.models import Tour
 from .models import ChatSession, ChatMessage
 from .serializers import (
@@ -20,6 +21,7 @@ from .bot_engine import ensure_welcome_message, process_customer_message
 # ─────────────────────────────────────────────────────────────────────────────
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])
+@throttle_classes([ChatWriteRateThrottle])
 def init_chat_session(request):
     """
     POST /api/chat/init/
@@ -106,6 +108,7 @@ def init_chat_session(request):
 
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])
+@throttle_classes([ChatWriteRateThrottle])
 def send_customer_message(request):
     """
     POST /api/chat/messages/
@@ -174,6 +177,7 @@ def send_customer_message(request):
 
 @api_view(['GET'])
 @permission_classes([permissions.AllowAny])
+@throttle_classes([ChatPollRateThrottle])
 def get_customer_messages(request):
     """
     GET /api/chat/messages/?session_id=xxx&after_id=yyy

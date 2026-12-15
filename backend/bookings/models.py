@@ -174,11 +174,10 @@ class Booking(models.Model):
                 + self.price_child * self.num_children
             )
         if not self.booking_code:
-            import random
-            import string
+            from secrets import token_hex
             from django.utils import timezone
             prefix = timezone.now().strftime('%y%m%d')
-            rand_suffix = ''.join(random.choices(string.ascii_uppercase + string.digits, k=4))
+            rand_suffix = token_hex(8).upper()
             self.booking_code = f"BK{prefix}-{rand_suffix}"
         super().save(*args, **kwargs)
 

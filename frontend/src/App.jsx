@@ -35,10 +35,9 @@ import MiniChatWidget from './components/common/MiniChatWidget';
 
 import './App.css';
 
-// GOOGLE_CLIENT_ID – lấy từ biến môi trường hoặc fallback Client ID đã cấu hình
 const GOOGLE_CLIENT_ID =
-  import.meta.env.VITE_GOOGLE_CLIENT_ID ||
-  '392835893354-su3glrrmq6vjlncef8bigi24b2fqajm7.apps.googleusercontent.com';
+  import.meta.env.VITE_GOOGLE_CLIENT_ID?.trim() ||
+  (import.meta.env.DEV ? '392835893354-su3glrrmq6vjlncef8bigi24b2fqajm7.apps.googleusercontent.com' : '');
 
 /* Modal renderer – đặt trong AuthProvider để dùng useAuth */
 function AuthModalRenderer() {

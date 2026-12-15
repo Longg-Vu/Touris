@@ -42,24 +42,23 @@ function UserFormModal({ user, onClose, onSaved }) {
     setVal('password', pwd);
   };
 
-  // Xử lý Reset mật khẩu về mặc định (123456) ngay trong modal
-  const handleResetToDefault = async () => {
+  // Gửi liên kết đặt lại mật khẩu ngay trong modal
+  const handleSendPasswordLink = async () => {
     const targetEmail = resetEmailInput.trim() || user.email || '';
     if (!targetEmail) {
-      setError('Vui lòng nhập Email để nhận thông báo mật khẩu mới trước khi Reset.');
+      setError('Vui lòng nhập email để gửi liên kết đặt mật khẩu.');
       return;
     }
-    if (!window.confirm(`Bạn có chắc muốn đặt lại mật khẩu của tài khoản @${user.username} về mặc định "123456"? Hệ thống sẽ gửi email thông báo tới ${targetEmail}.`)) {
+    if (!window.confirm(`Gửi liên kết đặt lại mật khẩu cho @${user.username} qua ${targetEmail}?`)) {
       return;
     }
     setResetLoading(true);
     setEmailResetResult(null);
     setError('');
     try {
-      const res = await adminUserAPI.resetPassword(user.id, '123456', targetEmail);
+      const res = await adminUserAPI.resetPassword(user.id, targetEmail);
       setEmailResetResult(res.data);
       if (res.data.email) {
-        user.email = res.data.email;
         setResetEmailInput(res.data.email);
       }
     } catch (err) {
@@ -209,12 +208,12 @@ function UserFormModal({ user, onClose, onSaved }) {
                   )}
                 </div>
 
-                {/* 3. Reset mật khẩu về mặc định (123456) & Gửi Email */}
+                {/* 3. Gửi liên kết đặt mật khẩu */}
                 <div className="aup-reset-pwd-box">
                   <div className="aup-reset-pwd-info">
-                    <strong>🔑 Đặt lại mật khẩu về mặc định & Gửi Email</strong>
+                    <strong>🔑 Gửi liên kết đặt lại mật khẩu</strong>
                     <span>
-                      Đưa mật khẩu về mặc định <strong>123456</strong> và gửi thông báo trực tiếp qua Email tới{' '}
+                      Gửi liên kết đặt mật khẩu qua email đến{' '}
                       <strong>{resetEmailInput || user.email || '(Chưa có Email)'}</strong>.
                     </span>
                     {!user.email && (
@@ -223,7 +222,7 @@ function UserFormModal({ user, onClose, onSaved }) {
                           type="email"
                           className="aup-input"
                           style={{ fontSize: '0.82rem', padding: '0.4rem 0.6rem' }}
-                          placeholder="Nhập email nhận mật khẩu..."
+                          placeholder="Nhập email nhận liên kết..."
                           value={resetEmailInput}
                           onChange={(e) => setResetEmailInput(e.target.value)}
                         />
@@ -233,11 +232,11 @@ function UserFormModal({ user, onClose, onSaved }) {
                   <button
                     type="button"
                     className="aup-btn-reset-pwd"
-                    onClick={handleResetToDefault}
+                    onClick={handleSendPasswordLink}
                     disabled={resetLoading}
                     style={{ background: '#4f46e5', color: '#ffffff' }}
                   >
-                    {resetLoading ? '⏳ Đang gửi mail...' : '📧 Reset về 123456 & Gửi Email'}
+                    {resetLoading ? '⏳ Đang gửi mail...' : '📧 Gửi liên kết đặt mật khẩu'}
                   </button>
                 </div>
 
@@ -381,26 +380,17 @@ function UserFormModal({ user, onClose, onSaved }) {
 
 /* ─── Modal Đặt lại Mật khẩu & Gửi Email ─────────────────────────────── */
 function ResetPasswordModal({ user, onClose, onSaved }) {
-  const [newPassword, setNewPassword] = useState('123456');
   const [emailInput, setEmailInput]   = useState(user.email || '');
   const [loading, setLoading]         = useState(false);
   const [error, setError]             = useState('');
 
   const handleReset = async (e) => {
     e.preventDefault();
-    const pwd = newPassword.trim() || '123456';
-    if (pwd.length < 6) {
-      setError('Mật khẩu mới phải có ít nhất 6 ký tự.');
-      return;
-    }
     setLoading(true);
     setError('');
     try {
-      const res = await adminUserAPI.resetPassword(user.id, pwd, emailInput.trim());
-      const emailNote = res.data.email_sent ? ` 📧 ${res.data.email_message}.` : (res.data.email_message ? ` ⚠️ ${res.data.email_message}` : '');
-      onSaved(
-        `🔑 Mật khẩu của @${user.username} đã được đổi về "${res.data.default_password || pwd}"!${emailNote}`
-      );
+      const res = await adminUserAPI.resetPassword(user.id, emailInput.trim());
+      onSaved(res.data.message);
       onClose();
     } catch (err) {
       setError(err?.response?.data?.error || 'Không thể đổi mật khẩu. Vui lòng thử lại.');
@@ -413,7 +403,7 @@ function ResetPasswordModal({ user, onClose, onSaved }) {
     <div className="aup-modal-overlay" onClick={onClose}>
       <div className="aup-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 460 }}>
         <div className="aup-modal-header">
-          <h3><span>🔑</span> Reset mật khẩu & Gửi Email</h3>
+          <h3><span>🔑</span> Gửi liên kết đặt mật khẩu</h3>
           <button className="aup-modal-close" onClick={onClose}>✕</button>
         </div>
         <form onSubmit={handleReset}>
@@ -437,21 +427,6 @@ function ResetPasswordModal({ user, onClose, onSaved }) {
 
             {error && <div className="aup-alert error">{error}</div>}
 
-            <div className="aup-form-group">
-              <label>Mật khẩu mới sẽ gán</label>
-              <input
-                type="text"
-                className="aup-input"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                placeholder="Mặc định: 123456"
-                required
-              />
-              <span style={{ fontSize: '0.78rem', color: '#64748b' }}>
-                Mặc định theo yêu cầu là <strong>123456</strong>.
-              </span>
-            </div>
-
             {!user.email && (
               <div className="aup-form-group">
                 <label>Bổ sung Email nhận thông báo <span style={{ color: '#e11d48' }}>*</span></label>
@@ -472,14 +447,14 @@ function ResetPasswordModal({ user, onClose, onSaved }) {
             <div className="aup-security-notice" style={{ background: '#eff6ff', borderColor: '#bfdbfe', color: '#1e40af' }}>
               <span>📧</span>
               <span>
-                Hệ thống sẽ <strong>gửi email thông báo thật</strong> chứa mật khẩu mới đến hòm thư <strong>{emailInput || user.email || '(Chưa cập nhật Email)'}</strong> của người dùng.
+                Hệ thống sẽ gửi liên kết đặt mật khẩu đến hòm thư <strong>{emailInput || user.email || '(Chưa cập nhật Email)'}</strong> của người dùng.
               </span>
             </div>
           </div>
           <div className="aup-modal-footer">
             <button type="button" className="aup-btn aup-btn-cancel" onClick={onClose}>Huỷ</button>
             <button type="submit" className="aup-btn aup-btn-submit" disabled={loading} style={{ background: '#4f46e5', color: '#ffffff' }}>
-              {loading ? '⏳ Đang gửi mail...' : '📧 Xác nhận Reset & Gửi Email'}
+              {loading ? '⏳ Đang gửi mail...' : '📧 Gửi liên kết đặt mật khẩu'}
             </button>
           </div>
         </form>
@@ -862,7 +837,7 @@ function AdminUsersPage() {
                             <button
                               className="aup-action-btn key"
                               onClick={() => setResetModal(u)}
-                              title="Reset mật khẩu về mặc định (123456) & gửi Email"
+                              title="Gửi liên kết đặt mật khẩu"
                             >
                               🔑
                             </button>

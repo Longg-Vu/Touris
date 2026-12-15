@@ -8,15 +8,16 @@ from rest_framework.response import Response
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.views import APIView
 from rest_framework_simplejwt.tokens import RefreshToken
+from tourism_backend.throttling import LoginRateThrottle, RegisterRateThrottle
+from .guest_access import account_password_url
 from .permissions import IsSuperUser, IsStaffOrSuperUser
 from .serializers import (
     RegisterSerializer, UserSerializer, GoogleAuthSerializer, ChangePasswordSerializer,
     AdminUserListSerializer, AdminUserCreateSerializer, AdminUserUpdateSerializer,
     AdminResetUserPasswordSerializer, GuideSerializer,
 )
-from django.core.mail import EmailMultiAlternatives
+from django.core.mail import send_mail
 from django.conf import settings
-import os
 
 User = get_user_model()
 
@@ -39,6 +40,7 @@ class RegisterView(generics.CreateAPIView):
     queryset           = User.objects.all()
     serializer_class   = RegisterSerializer
     permission_classes = [AllowAny]
+    throttle_classes   = [RegisterRateThrottle]
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -71,8 +73,15 @@ class GoogleLoginView(APIView):
     Tự động tạo tài khoản nếu email chưa tồn tại.
     """
     permission_classes = [AllowAny]
+    throttle_classes   = [LoginRateThrottle]
 
     def post(self, request):
+        if not settings.GOOGLE_CLIENT_ID:
+            return Response(
+                {'error': 'Đăng nhập bằng Google chưa được cấu hình.'},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
         serializer = GoogleAuthSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         credential = serializer.validated_data['credential']
@@ -83,14 +92,10 @@ class GoogleLoginView(APIView):
             # pyrefly: ignore [missing-import]
             from google.auth.transport import requests as g_requests
 
-            CLIENT_ID = os.getenv(
-                'GOOGLE_CLIENT_ID',
-                '392835893354-su3glrrmq6vjlncef8bigi24b2fqajm7.apps.googleusercontent.com'
-            ).strip()
             id_info = id_token.verify_oauth2_token(
                 credential,
                 g_requests.Request(),
-                CLIENT_ID or None,
+                settings.GOOGLE_CLIENT_ID,
                 clock_skew_in_seconds=10,
             )
 
@@ -291,80 +296,37 @@ class AdminUserViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'], url_path='reset-password')
     def reset_password(self, request, pk=None):
-        """
-        Đặt lại mật khẩu cho tài khoản người dùng về mặc định 123456 (hoặc mật khẩu chỉ định).
-        Gửi email thông báo mật khẩu mới đến hòm thư của người dùng qua Gmail SMTP.
-        """
         user = self.get_object()
-        serializer = AdminResetUserPasswordSerializer(data=request.data or {})
+        serializer = AdminResetUserPasswordSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        new_pwd = serializer.validated_data.get('new_password') or '123456'
+        if not user.is_active:
+            return Response({'error': 'Hãy mở khóa tài khoản trước khi gửi liên kết.'}, status=400)
+        if settings.EMAIL_BACKEND.endswith('.dummy.EmailBackend'):
+            return Response({'error': 'Hệ thống chưa cấu hình email.'}, status=503)
 
-        # Nếu request gửi kèm email (đặc biệt khi tài khoản chưa có Email), cập nhật vào tài khoản
-        email_input = str(request.data.get('email', '')).strip()
-        if email_input and (not user.email or user.email != email_input):
-            user.email = email_input
+        email = user.email or serializer.validated_data.get('email')
+        if not email:
+            return Response({'error': 'Tài khoản cần email để nhận liên kết đặt mật khẩu.'}, status=400)
+        if not user.email:
+            if User.objects.exclude(pk=user.pk).filter(email__iexact=email).exists():
+                return Response({'error': 'Email này đang được tài khoản khác sử dụng.'}, status=400)
+            user.email = email
             user.save(update_fields=['email'])
 
-        user.set_password(new_pwd)
-        user.save(update_fields=['password'])
-
-        # Gửi email thông báo thật qua Gmail SMTP nếu user có email
-        email_sent = False
-        email_message = ''
-        if user.email:
-            try:
-                subject = f'[Tourism] Mật khẩu mới cho tài khoản @{user.username}'
-                html_content = f"""
-                <div style="font-family: Arial, sans-serif; max-width: 580px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
-                  <div style="text-align: center; padding-bottom: 16px; border-bottom: 2px solid #f1f5f9;">
-                    <h2 style="color: #4f46e5; margin: 0; font-size: 24px;">🌍 Tourism</h2>
-                    <p style="color: #64748b; margin: 4px 0 0; font-size: 13px;">Hệ Thống Đặt Tour & Quản Lý Du Lịch</p>
-                  </div>
-                  <div style="padding: 20px 0;">
-                    <p style="color: #1e293b; font-size: 15px; margin: 0 0 12px;">Xin chào <strong>{user.first_name or user.username}</strong>,</p>
-                    <p style="color: #475569; font-size: 14px; line-height: 1.5; margin: 0 0 16px;">
-                      Quản trị viên đã thực hiện đặt lại mật khẩu cho tài khoản <strong>@{user.username}</strong> của bạn.
-                    </p>
-                    <div style="background: #f8fafc; border: 1.5px dashed #cbd5e1; border-radius: 8px; padding: 16px; text-align: center; margin: 16px 0;">
-                      <div style="color: #64748b; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;">Mật khẩu mới của bạn</div>
-                      <div style="color: #4f46e5; font-size: 26px; font-weight: 800; letter-spacing: 3px; margin-top: 6px;">{new_pwd}</div>
-                    </div>
-                    <p style="color: #dc2626; font-size: 13px; line-height: 1.4; margin: 16px 0 0;">
-                      ⚠️ <strong>Lưu ý:</strong> Để đảm bảo an toàn, vui lòng đăng nhập và đổi lại mật khẩu của bạn sau khi nhận được thông báo này.
-                    </p>
-                    <div style="text-align: center; margin-top: 24px;">
-                      <a href="http://localhost:5173" style="background: #4f46e5; color: #ffffff; padding: 10px 22px; text-decoration: none; border-radius: 6px; font-size: 14px; font-weight: 600; display: inline-block;">
-                        Đăng nhập hệ thống →
-                      </a>
-                    </div>
-                  </div>
-                  <div style="text-align: center; padding-top: 16px; border-top: 1px solid #f1f5f9; color: #94a3b8; font-size: 12px;">
-                    © 2026 Tourism Project. Đồ án tốt nghiệp.
-                  </div>
-                </div>
-                """
-                plain_body = f"Xin chào {user.username},\nMật khẩu tài khoản của bạn đã được đặt lại thành: {new_pwd}\nVui lòng đăng nhập tại http://localhost:5173 và đổi lại mật khẩu."
-                from_addr = f"Tourism System <{settings.EMAIL_HOST_USER}>" if getattr(settings, 'EMAIL_HOST_USER', None) else getattr(settings, 'DEFAULT_FROM_EMAIL', 'no-reply@tourism.vn')
-                msg = EmailMultiAlternatives(subject, plain_body, from_addr, [user.email])
-                msg.attach_alternative(html_content, "text/html")
-                msg.send(fail_silently=False)
-                email_sent = True
-                email_message = f'Đã gửi email thông báo tới {user.email}'
-            except Exception as e:
-                email_sent = False
-                email_message = f'Không thể gửi email: {str(e)}'
-        else:
-            email_message = 'Tài khoản chưa có Email để gửi thông báo.'
+        try:
+            send_mail(
+                '[Tourism] Đặt lại mật khẩu',
+                f'Mở liên kết sau để đặt mật khẩu Tourism trong vòng 24 giờ: {account_password_url(user)}',
+                settings.DEFAULT_FROM_EMAIL,
+                [email],
+            )
+        except (OSError, ValueError):
+            return Response({'error': 'Chưa gửi được email. Kiểm tra cấu hình và thử lại.'}, status=503)
 
         return Response({
-            'message': f'Mật khẩu của tài khoản {user.username} đã được đặt lại về "{new_pwd}".',
-            'default_password': new_pwd,
-            'user_id': user.pk,
-            'username': user.username,
-            'email': user.email,
-            'email_sent': email_sent,
-            'email_message': email_message,
+            'message': f'Đã gửi liên kết đặt mật khẩu cho @{user.username}.',
+            'email': email,
+            'email_sent': True,
         })
 
     @action(detail=False, methods=['get'], url_path='stats')

@@ -5,7 +5,8 @@ Tạo dữ liệu đánh giá mẫu chất lượng cho các tour để hệ th�
 """
 
 from django.db import models
-from django.core.management.base import BaseCommand
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 from django.contrib.auth import get_user_model
 from tours.models import Tour
 from bookings.models import Booking
@@ -65,6 +66,12 @@ class Command(BaseCommand):
     help = 'Khởi tạo dữ liệu review mẫu chân thực cho các tour'
 
     def handle(self, *args, **kwargs):
+        if settings.PRODUCTION:
+            raise CommandError(
+                'Không chạy seed_reviews trên production: lệnh này tạo tài khoản mẫu mật khẩu yếu '
+                'và ghi đơn/đánh giá giả vào dữ liệu thật.'
+            )
+
         # 1. Tạo các user mẫu
         created_users = []
         for udata in SAMPLE_USERS:

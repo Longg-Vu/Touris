@@ -440,14 +440,31 @@
 
 /* Responsive */
 @media (max-width: 680px) {
+  .auth-overlay { padding: 12px; }
+
   .auth-modal {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     max-width: 440px;
     min-height: auto;
+    max-height: calc(100dvh - 24px);
+    border-radius: 16px;
   }
   .auth-panel-image { display: none; }
-  .auth-panel-form  { padding: 32px 24px; }
+  .auth-panel-form {
+    padding: 60px clamp(16px, 5vw, 24px) 24px;
+    max-height: calc(100dvh - 24px);
+    overscroll-behavior: contain;
+  }
+  .auth-tabs { margin-bottom: 20px; }
+  .auth-tab { min-height: 44px; }
+  .auth-fields-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .auth-input-wrap input { min-height: 44px; font-size: 16px; }
+  .auth-submit-btn { min-height: 44px; }
   .auth-modal__close {
+    top: 10px;
+    right: 12px;
+    width: 44px;
+    height: 44px;
     background: rgba(0,0,0,0.1);
     color: #374151;
   }

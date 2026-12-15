@@ -5,20 +5,43 @@ Django settings for tourism_backend project.
 import os
 from pathlib import Path
 from datetime import timedelta
+from urllib.parse import urlsplit
 from dotenv import load_dotenv
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
-# Load .env file (override=True để nhận ngay biến mới khi Django tự reload)
-load_dotenv(BASE_DIR / '.env', override=True)
+load_dotenv(BASE_DIR / '.env')
 
 # Quick-start development settings
+PRODUCTION = os.environ.get('TOURISM_ENV', 'development') == 'production'
 SECRET_KEY = os.environ.get('SECRET_KEY', 'django-insecure-change-this-in-production')
+DEBUG = not PRODUCTION and os.environ.get('DEBUG', 'True') == 'True'
+ALLOWED_HOSTS = [host.strip() for host in os.environ.get('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if host.strip()]
+FRONTEND_URL = os.environ.get('FRONTEND_URL', 'http://localhost:5173').rstrip('/')
+BACKEND_URL = os.environ.get('BACKEND_URL', 'http://localhost:8000').rstrip('/')
+DJANGO_ADMIN_PATH = 'django-admin/' if PRODUCTION else 'admin/'
+GOOGLE_CLIENT_ID = os.environ.get(
+    'GOOGLE_CLIENT_ID',
+    '' if PRODUCTION else '392835893354-su3glrrmq6vjlncef8bigi24b2fqajm7.apps.googleusercontent.com',
+).strip()
 
-DEBUG = os.environ.get('DEBUG', 'True') == 'True'
+if PRODUCTION:
+    if len(SECRET_KEY) < 50 or SECRET_KEY.startswith('django-insecure-'):
+        raise ImproperlyConfigured('Thiết lập SECRET_KEY ngẫu nhiên cho production.')
+    if any(urlsplit(url).scheme != 'https' or urlsplit(url).hostname not in ALLOWED_HOSTS
+           for url in (FRONTEND_URL, BACKEND_URL)):
+        raise ImproperlyConfigured('Production yêu cầu URL HTTPS thuộc ALLOWED_HOSTS.')
 
-ALLOWED_HOSTS = os.environ.get('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
+    # Production Compose chỉ cho Caddy kết nối trực tiếp tới Gunicorn.
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_HSTS_SECONDS = 3600
+    # Chỉ áp dụng HSTS cho hostname của Tourism, không đăng ký preload.
+    SILENCED_SYSTEM_CHECKS = ['security.W005', 'security.W021']
 
 
 # ========== INSTALLED_APPS ==========
@@ -107,11 +130,11 @@ USE_TZ = True
 
 
 # Static files
-STATIC_URL = 'static/'
+STATIC_URL = '/static/'
 STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 # Media files (User uploads)
-MEDIA_URL = 'media/'
+MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 
@@ -137,6 +160,18 @@ REST_FRAMEWORK = {
     ),
     'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
     'PAGE_SIZE': 12,
+    # Giới hạn tần suất theo IP cho các endpoint công khai (xem tourism_backend/throttling.py).
+    # Production siết chặt; môi trường phát triển nới rộng để demo/kiểm thử thoải mái.
+    'DEFAULT_THROTTLE_RATES': {
+        'auth_login':          '10/min'  if PRODUCTION else '1000/min',
+        'auth_register':       '5/hour'  if PRODUCTION else '1000/hour',
+        'booking_create':      '10/hour' if PRODUCTION else '1000/hour',
+        'booking_pay':         '30/hour' if PRODUCTION else '1000/hour',
+        'booking_lookup':      '20/min'  if PRODUCTION else '1000/min',
+        'consultation_create': '10/hour' if PRODUCTION else '1000/hour',
+        'chat_write':          '60/min'  if PRODUCTION else '1000/min',
+        'chat_poll':           '240/min' if PRODUCTION else '10000/min',
+    },
 }
 
 
@@ -155,9 +190,9 @@ SIMPLE_JWT = {
 
 
 # CORS Settings
-CORS_ALLOWED_ORIGINS = os.environ.get(
-    'CORS_ALLOWED_ORIGINS', 'http://localhost:5173'
-).split(',')
+CORS_ALLOWED_ORIGINS = [origin.strip() for origin in os.environ.get(
+    'CORS_ALLOWED_ORIGINS', FRONTEND_URL
+).split(',') if origin.strip()]
 
 CORS_ALLOW_CREDENTIALS = True
 
@@ -165,28 +200,29 @@ CORS_ALLOW_CREDENTIALS = True
 # Email Settings (Gmail SMTP)
 # Nếu có cấu hình EMAIL_HOST_USER và EMAIL_HOST_PASSWORD trong .env thì gửi email thật qua Gmail
 # Nếu chưa có thì tự động ghi log ra console để không gây lỗi kết nối
-EMAIL_BACKEND = os.environ.get(
-    'EMAIL_BACKEND',
-    'django.core.mail.backends.smtp.EmailBackend' if os.environ.get('EMAIL_HOST_USER') else 'django.core.mail.backends.console.EmailBackend'
+EMAIL_BACKEND = os.environ.get('EMAIL_BACKEND') or (
+    'django.core.mail.backends.smtp.EmailBackend' if os.environ.get('EMAIL_HOST_USER')
+    else 'django.core.mail.backends.dummy.EmailBackend' if PRODUCTION
+    else 'django.core.mail.backends.console.EmailBackend'
 )
-EMAIL_HOST = 'smtp.gmail.com'
-EMAIL_PORT = 587
-EMAIL_USE_TLS = True
+EMAIL_HOST = os.environ.get('EMAIL_HOST', 'smtp.gmail.com')
+EMAIL_PORT = int(os.environ.get('EMAIL_PORT', '587'))
+EMAIL_USE_TLS = os.environ.get('EMAIL_USE_TLS', 'True') == 'True'
+EMAIL_USE_SSL = os.environ.get('EMAIL_USE_SSL', 'False') == 'True'
+EMAIL_TIMEOUT = 10
 EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', '')
 EMAIL_HOST_PASSWORD = os.environ.get('EMAIL_HOST_PASSWORD', '')
-DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL', EMAIL_HOST_USER or 'no-reply@tourism.vn')
+DEFAULT_FROM_EMAIL = os.environ.get('DEFAULT_FROM_EMAIL') or EMAIL_HOST_USER or 'no-reply@tourism.vn'
+PASSWORD_RESET_TIMEOUT = 24 * 60 * 60
 
 
-# VNPay Payment Gateway Settings (Sandbox / Production)
+# VNPay Sandbox
 VNPAY_TMN_CODE = os.environ.get('VNPAY_TMN_CODE', '').strip()
 VNPAY_HASH_SECRET = os.environ.get('VNPAY_HASH_SECRET', '').strip()
-VNPAY_PAYMENT_URL = os.environ.get(
-    'VNPAY_PAYMENT_URL',
-    'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html',
-).strip()
+VNPAY_PAYMENT_URL = 'https://sandbox.vnpayment.vn/paymentv2/vpcpay.html'
 VNPAY_RETURN_URL = os.environ.get(
     'VNPAY_RETURN_URL',
-    'http://localhost:5173/payment/return',
+    f'{FRONTEND_URL}/payment/return',
 ).strip()
 VNPAY_HOLD_MINUTES = int(os.environ.get('VNPAY_HOLD_MINUTES', 15))
 CASH_HOLD_HOURS = int(os.environ.get('CASH_HOLD_HOURS', 24))

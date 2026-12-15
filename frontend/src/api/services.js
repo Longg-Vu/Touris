@@ -100,7 +100,9 @@ export const paymentAPI = {
     const qs = queryString && queryString.startsWith('?') ? queryString : `?${queryString || ''}`;
     return api.get(`/bookings/payments/vnpay/return/${qs}`);
   },
-  selectCash: (bookingId) => api.post(`/bookings/bookings/${bookingId}/pay/`, { method: 'cash' }),
+  selectCash: (bookingId, bookingCode) => api.post(`/bookings/bookings/${bookingId}/pay/`, {
+    method: 'cash', booking_code: bookingCode,
+  }),
 };
 
 // ==================== BOOKINGS (Admin) ====================
@@ -136,7 +138,7 @@ export const adminUserAPI = {
   update: (id, data) => api.patch(`/auth/admin/users/${id}/`, data),
   delete: (id) => api.delete(`/auth/admin/users/${id}/`),
   toggleActive: (id) => api.post(`/auth/admin/users/${id}/toggle-active/`),
-  resetPassword: (id, newPassword = '123456', email = '') => api.post(`/auth/admin/users/${id}/reset-password/`, { new_password: newPassword, email }),
+  resetPassword: (id, email = '') => api.post(`/auth/admin/users/${id}/reset-password/`, { email }),
   getStats: () => api.get('/auth/admin/users/stats/'),
   getGuides: () => api.get('/auth/admin/users/guides/'),
 };

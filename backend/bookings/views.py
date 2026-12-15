@@ -25,11 +25,17 @@ from django.utils import timezone
 from django.db.models import Sum, Count, Q
 from django.db.models.functions import TruncMonth
 from rest_framework import viewsets, status, permissions
-from rest_framework.decorators import action, api_view, permission_classes
+from rest_framework.decorators import action, api_view, permission_classes, throttle_classes
 from rest_framework.response import Response
 from rest_framework.pagination import PageNumberPagination
 
 from accounts.permissions import IsStaffOrSuperUser
+from tourism_backend.throttling import (
+    BookingCreateRateThrottle,
+    BookingLookupRateThrottle,
+    BookingPayRateThrottle,
+    ConsultationRateThrottle,
+)
 from .models import Booking, ConsultationRequest, PaymentTransaction
 from .services import (
     auto_complete_past_bookings,
@@ -240,6 +246,11 @@ def notify_staff_booking_cancelled(booking, was_paid):
 # ─────────────────────────────────────────────────────────────────────────────
 # Customer ViewSet – mỗi user chỉ thấy booking của chính mình
 # ─────────────────────────────────────────────────────────────────────────────
+def guest_booking_code_matches(request, booking):
+    code = str(request.data.get('booking_code') or '').strip().upper()
+    return bool(code and booking.booking_code and code == booking.booking_code.upper())
+
+
 class BookingViewSet(viewsets.ModelViewSet):
     """
     ViewSet quản lý toàn bộ CRUD booking.
@@ -250,12 +261,22 @@ class BookingViewSet(viewsets.ModelViewSet):
     """
 
     http_method_names = ['get', 'post', 'head', 'options']
+    permission_classes = [permissions.IsAuthenticated]
 
     def get_permissions(self):
-        """Chỉ mở create và pay tại bước đặt tour cho khách vãng lai; xem/huỷ đơn bắt buộc đăng nhập."""
-        if self.action in ['create', 'pay']:
+        if self.action in ('create', 'pay'):
             return [permissions.AllowAny()]
-        return [permissions.IsAuthenticated()]
+        return super().get_permissions()
+
+    def get_throttles(self):
+        # Chỉ giới hạn các thao tác công khai: tạo đơn, chọn thanh toán, tra cứu đơn
+        throttle_by_action = {
+            'create': BookingCreateRateThrottle,
+            'pay': BookingPayRateThrottle,
+            'lookup': BookingLookupRateThrottle,
+        }
+        throttle_class = throttle_by_action.get(self.action)
+        return [throttle_class()] if throttle_class else super().get_throttles()
 
     def get_queryset(self):
         """Mỗi user chỉ thấy và thao tác trên booking của chính họ."""
@@ -291,25 +312,18 @@ class BookingViewSet(viewsets.ModelViewSet):
     def lookup(self, request):
         """
         GET /api/bookings/bookings/lookup/?phone=...&code=...
-        Tra cứu đơn đặt tour dành cho khách vãng lai qua Số điện thoại hoặc Mã đơn/Mã tra cứu.
+        Tra cứu đơn bằng số điện thoại liên hệ và mã đơn.
         """
         phone = str(request.query_params.get('phone', '')).strip()
         code = str(request.query_params.get('code', '')).strip()
 
-        if not phone and not code:
+        if not phone or not code:
             return Response(
-                {'error': 'Vui lòng cung cấp Số điện thoại hoặc Mã tra cứu đơn.'},
+                {'error': 'Vui lòng cung cấp số điện thoại và mã tra cứu đơn.'},
                 status=400
             )
 
-        # Chỉ khớp theo Số điện thoại liên hệ hoặc Mã đơn chuẩn (BK...), không cho dò theo ID 1, 2, 3
-        q = Q()
-        if phone:
-            q |= Q(contact_phone=phone)
-        if code:
-            q |= Q(booking_code__iexact=code)
-
-        qs = Booking.objects.filter(q).select_related('tour').order_by('-created_at')
+        qs = Booking.objects.filter(contact_phone=phone, booking_code__iexact=code).select_related('tour')
         serializer = BookingListSerializer(qs, many=True, context={'request': request})
         return Response({
             'count': qs.count(),
@@ -434,6 +448,9 @@ class BookingViewSet(viewsets.ModelViewSet):
         from django.conf import settings
 
         booking = self.get_object()
+
+        if not request.user.is_authenticated and not guest_booking_code_matches(request, booking):
+            return Response({'detail': 'Cần mã tra cứu của đơn để thanh toán.'}, status=403)
 
         if booking.status != Booking.STATUS_PENDING:
             return Response(
@@ -978,6 +995,11 @@ class ConsultationViewSet(viewsets.ModelViewSet):
             return [permissions.AllowAny()]
         return [permissions.IsAuthenticated()]
 
+    def get_throttles(self):
+        if self.action == 'create':
+            return [ConsultationRateThrottle()]
+        return super().get_throttles()
+
     def get_serializer_class(self):
         if self.action == 'create':
             return ConsultationCreateSerializer
@@ -1249,6 +1271,7 @@ def _process_vnpay_callback(params):
 
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])
+@throttle_classes([BookingPayRateThrottle])
 def vnpay_create_payment(request):
     """
     POST /api/bookings/payments/vnpay/create/
@@ -1261,9 +1284,7 @@ def vnpay_create_payment(request):
         return Response(
             {
                 'detail': (
-                    'Hệ thống chưa cấu hình VNPAY_TMN_CODE và VNPAY_HASH_SECRET trong file backend/.env. '
-                    'Vui lòng đăng ký tài khoản thử nghiệm miễn phí tại https://sandbox.vnpayment.vn/devreg/ '
-                    'và điền 2 mã vào backend/.env rồi khởi động lại server.'
+                    'VNPay Sandbox chưa được cấu hình. Vui lòng chọn phương thức khác hoặc liên hệ quản trị viên.'
                 )
             },
             status=400,
@@ -1281,13 +1302,9 @@ def vnpay_create_payment(request):
         return Response({'detail': 'Không tìm thấy đơn đặt tour.'}, status=404)
 
     # Kiểm tra quyền truy cập đơn
-    if request.user and request.user.is_authenticated:
-        if not request.user.is_staff and booking.user_id and booking.user_id != request.user.id:
-            return Response({'detail': 'Bạn không có quyền thanh toán đơn đặt tour này.'}, status=403)
-    else:
-        provided_code = str(request.data.get('booking_code', '') or '').strip()
-        if provided_code and booking.booking_code and provided_code.upper() != booking.booking_code.upper():
-            return Response({'detail': 'Mã tra cứu đơn không khớp.'}, status=403)
+    owns_booking = request.user.is_authenticated and booking.user_id == request.user.pk
+    if not (owns_booking or request.user.is_staff or guest_booking_code_matches(request, booking)):
+        return Response({'detail': 'Bạn cần mã tra cứu của đơn để thanh toán.'}, status=403)
 
     if booking.status == Booking.STATUS_CANCELLED:
         return Response({'detail': 'Đơn đặt tour này đã bị huỷ (hoặc hết hạn giữ chỗ). Vui lòng đặt lại đơn mới.'}, status=400)

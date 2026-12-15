@@ -75,7 +75,12 @@
   align-items: start;
 }
 @media (max-width: 860px) {
-  .pp-grid { grid-template-columns: 1fr; }
+  .pp-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 540px) {
+  .pp-content, .pp-hero-inner { padding-inline: 14px; }
+  .pp-content .pp-booking-row { flex-wrap: wrap; }
 }
 
 /* ── Sidebar ── */

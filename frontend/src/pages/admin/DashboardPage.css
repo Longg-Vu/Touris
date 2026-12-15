@@ -553,7 +553,6 @@
 }
 
 @media (max-width: 768px) {
-  .db-stats-grid  { grid-template-columns: 1fr; }
-  .db-chart-large, .db-chart-medium { min-width: 100%; }
-  .db-priority-grid { grid-template-columns: 1fr; }
+  .db-stats-grid, .db-priority-grid { grid-template-columns: minmax(0, 1fr); }
+  .db-chart-large, .db-chart-medium, .db-chart-small { flex-basis: 100%; min-width: 0; }
 }

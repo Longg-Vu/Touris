@@ -494,10 +494,11 @@ function TourListPage() {
         <div className="country-ttd-filter-container__filter">
           <div className="ttd-activities-filter">
             {/* 1. Nút Dropdown Thành phố */}
-            <div className="filter-dropdown-wrapper" style={{ flexShrink: 0 }}>
+            <div className="filter-dropdown-wrapper">
               <button
                 type="button"
                 className={`filter-btn ${selectedCity ? 'active' : ''} ${activeDropdown === 'city' ? 'open' : ''}`}
+                aria-expanded={activeDropdown === 'city'}
                 onClick={() => setActiveDropdown(activeDropdown === 'city' ? null : 'city')}
               >
                 <span className="text">{getCityButtonLabel()}</span>
@@ -544,10 +545,11 @@ function TourListPage() {
             </div>
 
             {/* 2. Nút Dropdown Ngày */}
-            <div className="filter-dropdown-wrapper" style={{ flexShrink: 0 }}>
+            <div className="filter-dropdown-wrapper">
               <button
                 type="button"
                 className={`filter-btn ${selectedDateRange.startDate ? 'active' : ''} ${activeDropdown === 'date' ? 'open' : ''}`}
+                aria-expanded={activeDropdown === 'date'}
                 onClick={() => setActiveDropdown(activeDropdown === 'date' ? null : 'date')}
               >
                 <span className="text">{getDateButtonLabel()}</span>
@@ -585,10 +587,11 @@ function TourListPage() {
             </div>
 
             {/* 2b. Nút Dropdown Mức giá */}
-            <div className="filter-dropdown-wrapper" style={{ flexShrink: 0 }}>
+            <div className="filter-dropdown-wrapper">
               <button
                 type="button"
                 className={`filter-btn ${hasPriceFilter ? 'active' : ''} ${activeDropdown === 'price' ? 'open' : ''}`}
+                aria-expanded={activeDropdown === 'price'}
                 onClick={togglePriceDropdown}
               >
                 <span className="text">{getPriceButtonLabel()}</span>
@@ -758,7 +761,6 @@ function TourListPage() {
                 setCurrentPage(1);
               }}
               style={{
-                flexShrink: 0,
                 color: onlySale ? '#dc2626' : undefined,
                 borderColor: onlySale ? '#f87171' : undefined,
                 backgroundColor: onlySale ? '#fef2f2' : undefined,
@@ -826,7 +828,6 @@ function TourListPage() {
               onClick={openFilterPanel}
               aria-label="Lọc"
               title="Lọc nâng cao"
-              style={{ flexShrink: 0, marginLeft: '0.5rem' }}
             >
               <svg width="20" height="20" viewBox="0 0 48 48" fill="none">
                 <circle cx="33" cy="10" r="5.2" stroke="currentColor" strokeWidth="3.6"></circle>
@@ -1169,7 +1170,7 @@ function TourListPage() {
 
         {/* ========== THANH PHÂN TRANG (PAGINATION) ========== */}
         {!loading && totalPages > 1 && (
-          <div className="tour-pagination">
+          <nav className="tour-pagination" aria-label="Các trang tour">
             <button
               type="button"
               className="pagination-btn pagination-nav"
@@ -1193,6 +1194,7 @@ function TourListPage() {
                   key={p}
                   type="button"
                   className={`pagination-btn pagination-num ${currentPage === p ? 'active' : ''}`}
+                  aria-current={currentPage === p ? 'page' : undefined}
                   onClick={() => handlePageChange(p)}
                 >
                   {p}
@@ -1212,7 +1214,7 @@ function TourListPage() {
                 <polyline points="9 18 15 12 9 6"></polyline>
               </svg>
             </button>
-          </div>
+          </nav>
         )}
       </div>
     </div>

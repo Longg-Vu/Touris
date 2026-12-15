@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="referrer" content="no-referrer">
+    <title>{{ title }}</title>
+    <style>
+      body { font: 1rem/1.55 system-ui, sans-serif; color: #172033; background: #f8fafc; }
+      main { max-width: 32rem; margin: 3rem auto; padding: 1.5rem; }
+      input { box-sizing: border-box; width: 100%; padding: .65rem; font: inherit; }
+      button { padding: .75rem 1.1rem; margin-top: 1rem; font: inherit; color: white; background: #3730a3; border: 0; border-radius: .35rem; cursor: pointer; }
+      .errorlist { color: #991b1b; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>{{ title }}</h1>
+      {% if validlink %}
+        <form method="post">
+          {% csrf_token %}
+          {% if form %}
+            {{ form.as_p }}
+            <button type="submit">Lưu mật khẩu</button>
+          {% else %}
+            <p>Xác nhận để thêm các đơn và yêu cầu tư vấn theo email này vào tài khoản Tourism.</p>
+            <button type="submit">Xác nhận email</button>
+          {% endif %}
+        </form>
+      {% else %}
+        <p>Liên kết đã hết hạn hoặc đã được sử dụng. Hãy liên hệ Tourism nếu cần hỗ trợ.</p>
+      {% endif %}
+    </main>
+  </body>
+</html>
