@@ -3,8 +3,8 @@ import { Link, useNavigate } from 'react-router-dom';
 import { bookingAPI, paymentAPI } from '../../api/services';
 import { useAuth } from '../../context/AuthContext';
 import './MyBookingsPage.css';
+import { formatCurrency as fmt } from '../../utils/helpers';
 
-const fmt = (n) => Number(n || 0).toLocaleString('vi-VN') + ' ₫';
 
 const STATUS_CONFIG = {
   pending:   { label: 'Chờ xác nhận', color: '#f59e0b', bg: '#fefce8', icon: '⏳' },

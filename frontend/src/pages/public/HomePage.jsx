@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { tourAPI, destinationAPI, categoryAPI } from '../../api/services';
 import { useFavorites } from '../../context/FavoritesContext';
 import './HomePage.css';
-
+import { formatCurrency } from '../../utils/helpers';
 // Dữ liệu ảnh cho Hero Slideshow - Độ phân giải cao sắc nét
 const HERO_SLIDES = [
   {
@@ -96,9 +96,10 @@ function HeroSlider() {
 }
 
 // Format tiền VNĐ
-function formatCurrency(amount) {
-  return new Intl.NumberFormat('vi-VN').format(amount) + ' ₫';
-}
+// function formatCurrency(amount) {
+//   return new Intl.NumberFormat('vi-VN').format(amount) + ' ₫';
+// }
+
 
 // Component Card Tour 
 function TourCard({ tour }) {

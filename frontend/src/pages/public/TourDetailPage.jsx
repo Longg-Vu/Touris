@@ -5,10 +5,9 @@ import { useAuth } from '../../context/AuthContext';
 import { useFavorites } from '../../context/FavoritesContext';
 import TourPhotoGallery, { TOUR_PHOTO_PLACEHOLDER } from './TourPhotoGallery';
 import './TourDetailPage.css';
+import { formatCurrency as fmt } from '../../utils/helpers';
 
 /* ── helpers ─────────────────────────────────────────────── */
-const fmt = (n) =>
-  Number(n).toLocaleString('vi-VN') + ' ₫';
 
 const renderStars = (rating, size = 16) => {
   const full  = Math.floor(rating);

@@ -3,8 +3,8 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { paymentAPI } from '../../api/services';
 import { useAuth } from '../../context/AuthContext';
 import './PaymentReturnPage.css';
+import { formatCurrency as fmt } from '../../utils/helpers';
 
-const fmt = (n) => Number(n || 0).toLocaleString('vi-VN') + ' ₫';
 
 export default function PaymentReturnPage() {
   const location = useLocation();
