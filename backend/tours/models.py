@@ -20,6 +20,7 @@ Luồng dữ liệu:
 
 from django.db import models
 from django.conf import settings
+from django.utils import timezone
 
 
 class Destination(models.Model):
@@ -137,6 +138,7 @@ class Tour(models.Model):
     is_active = models.BooleanField(default=True, verbose_name='Hiển thị')
     is_priority_sale = models.BooleanField(default=False, verbose_name='Cần đẩy Sale gấp')
     sale_percent = models.PositiveSmallIntegerField(default=0, verbose_name='% Giảm giá Sale (0-100)')
+    sale_start_date = models.DateField(null=True, blank=True, verbose_name='Ngày bắt đầu áp dụng Sale')
     sale_target_date = models.DateField(null=True, blank=True, verbose_name='Ngày mục tiêu / Hết hạn Sale')
     last_sale_alert_at = models.DateTimeField(null=True, blank=True, verbose_name='Thời điểm gửi cảnh báo Sale')
     
@@ -144,9 +146,38 @@ class Tour(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    def has_active_sale(self):
+        return (self.sale_percent or 0) > 0
+
+    def is_sale_applicable_on(self, travel_date=None):
+        """
+        Kiểm tra ngày khởi hành `travel_date` có được hưởng giá Flash Sale hay không:
+        - Tour phải đang có sale_percent > 0.
+        - Nếu không truyền travel_date: kiểm tra Sale chưa hết hạn theo sale_target_date.
+        - Nếu có travel_date: phải nằm trong [sale_start_date, sale_target_date] (nếu các mốc này được thiết lập).
+        """
+        if not self.has_active_sale():
+            return False
+        if travel_date is None:
+            if self.sale_target_date and self.sale_target_date < timezone.localdate():
+                return False
+            return True
+        if self.sale_start_date and travel_date < self.sale_start_date:
+            return False
+        if self.sale_target_date and travel_date > self.sale_target_date:
+            return False
+        return True
+
+    def get_price_adult_for_date(self, travel_date=None):
+        """Trả về giá người lớn thực tế áp dụng cho ngày khởi hành `travel_date`."""
+        if self.is_sale_applicable_on(travel_date):
+            discount = (self.price_adult * self.sale_percent) / 100
+            return round(self.price_adult - discount)
+        return self.price_adult
+
     @property
     def final_price(self):
-        if (self.is_priority_sale or self.sale_percent > 0) and self.sale_percent > 0:
+        if (self.is_priority_sale or (self.sale_percent or 0) > 0) and (self.sale_percent or 0) > 0:
             discount = (self.price_adult * self.sale_percent) / 100
             return round(self.price_adult - discount)
         return self.price_adult

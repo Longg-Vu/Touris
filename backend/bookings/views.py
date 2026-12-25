@@ -928,6 +928,8 @@ def dashboard_stats(request):
             'thumbnail': t.thumbnail,
             'price_adult': float(t.price_adult),
             'sale_percent': t.sale_percent or 0,
+            'sale_start_date': t.sale_start_date.isoformat() if t.sale_start_date else None,
+            'sale_start_date_display': t.sale_start_date.strftime('%d/%m/%Y') if t.sale_start_date else None,
             'sale_target_date': t.sale_target_date.isoformat() if t.sale_target_date else None,
             'sale_target_date_display': t.sale_target_date.strftime('%d/%m/%Y') if t.sale_target_date else None,
             'guide_name': g_name,

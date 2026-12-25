@@ -1212,8 +1212,17 @@
 .atm-sale-expiry-controls {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
+}
+
+.atm-sale-date-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: #475569;
 }
 
 .atm-sale-date-input {

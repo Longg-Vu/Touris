@@ -403,42 +403,6 @@ function TourDetailPage() {
   };
 
   /* ── derived values ──────────────────── */
-  const effectivePriceAdult = tour
-    ? ((tour.is_priority_sale || tour.sale_percent > 0) && tour.sale_percent > 0 && tour.sale_price
-        ? parseFloat(tour.sale_price)
-        : parseFloat(tour.price_adult))
-    : 0;
-
-  const maxCapacity = availability?.capacity ?? tour?.target_participants ?? 20;
-  // Số chỗ tính riêng theo NGÀY khách chọn; null = chưa chọn ngày / chưa tải xong
-  const availabilityReady = Boolean(date) && availability?.date === date;
-  const remainingSeats = availabilityReady ? availability.remaining : null;
-  const currentBookedGuests = availabilityReady ? availability.booked : 0;
-  const isSoldOut = remainingSeats !== null && remainingSeats <= 0;
-  const seatLimit = remainingSeats !== null ? remainingSeats : Math.min(maxCapacity, 50);
-  const totalSelectedGuests = adults + children;
-  const dateLabel = date ? date.split('-').reverse().join('/') : '';
-  const fullDatesLabel = (availability?.full_dates || [])
-    .slice(0, 6)
-    .map(d => d.split('-').reverse().slice(0, 2).join('/'))
-    .join(', ');
-
-  const totalPrice = tour
-    ? (effectivePriceAdult * adults) + (effectivePriceAdult * 0.7 * children)
-    : 0;
-
-  const displayReviews = reviews;
-  const avgRating = tour ? parseFloat(tour.rating) : 0;
-
-  /* rating bar data */
-  const ratingBars = [5, 4, 3, 2, 1].map(star => ({
-    star,
-    count: displayReviews.filter(r => Math.round(r.rating || 5) === star).length,
-    pct: 0,
-  }));
-  const totalRev = displayReviews.length || 1;
-  ratingBars.forEach(b => { b.pct = Math.round((b.count / totalRev) * 100); });
-
   /* dynamic highlights & itinerary with fallback */
   const tourHighlights = (tour?.highlights && Array.isArray(tour.highlights) && tour.highlights.length > 0)
     ? tour.highlights
@@ -490,6 +454,82 @@ function TourDetailPage() {
   };
 
   const { minDate: minBookingDate, maxDate: maxBookingDate, todayStr: localTodayStr, isPastTodayDeparture, depTimeStr } = getDepartureInfo();
+
+  const formatIsoToVN = (iso) => (iso ? String(iso).split('-').reverse().join('/') : '');
+
+  const maxCapacity = availability?.capacity ?? tour?.target_participants ?? 20;
+  // Số chỗ tính riêng theo NGÀY khách chọn; null = chưa chọn ngày / chưa tải xong
+  const availabilityReady = Boolean(date) && availability?.date === date;
+  const remainingSeats = availabilityReady ? availability.remaining : null;
+  const currentBookedGuests = availabilityReady ? availability.booked : 0;
+  const isSoldOut = remainingSeats !== null && remainingSeats <= 0;
+  const seatLimit = remainingSeats !== null ? remainingSeats : Math.min(maxCapacity, 50);
+  const totalSelectedGuests = adults + children;
+  const dateLabel = formatIsoToVN(date);
+  const fullDatesLabel = (availability?.full_dates || [])
+    .slice(0, 6)
+    .map(d => d.split('-').reverse().slice(0, 2).join('/'))
+    .join(', ');
+
+  /* ── Flash Sale chỉ áp dụng khi ngày khởi hành nằm trong [sale_start_date, sale_target_date] ── */
+  const salePercent = Number(tour?.sale_percent) || 0;
+  const hasActiveSale = Boolean(tour && (tour.is_priority_sale || salePercent > 0) && salePercent > 0);
+  const originalPriceAdult = tour ? parseFloat(tour.price_adult) : 0;
+  const discountedPriceAdult = tour
+    ? (tour.sale_price
+        ? parseFloat(tour.sale_price)
+        : Math.round((originalPriceAdult * (100 - salePercent)) / 100))
+    : 0;
+  const saleEndIso = hasActiveSale ? (tour.sale_target_date || null) : null;
+  const rawSaleStartIso = hasActiveSale ? (tour.sale_start_date || null) : null;
+  const saleStartIso = hasActiveSale
+    ? (rawSaleStartIso || (saleEndIso && saleEndIso < localTodayStr ? saleEndIso : localTodayStr))
+    : null;
+  const saleStartDisplay = hasActiveSale
+    ? (tour.sale_start_date_display || formatIsoToVN(saleStartIso))
+    : '';
+  const saleEndDisplay = hasActiveSale
+    ? (tour.sale_target_date_display || formatIsoToVN(saleEndIso))
+    : '';
+
+  const clientSaleApplicable = hasActiveSale && (
+    !date || (
+      (!rawSaleStartIso || date >= rawSaleStartIso) &&
+      (!saleEndIso || date <= saleEndIso)
+    )
+  );
+  const isSaleApplicableForDate =
+    availabilityReady && typeof availability?.is_sale_applied === 'boolean'
+      ? availability.is_sale_applied
+      : clientSaleApplicable;
+
+  const effectivePriceAdult = tour
+    ? (isSaleApplicableForDate ? discountedPriceAdult : originalPriceAdult)
+    : 0;
+  const effectivePriceChild = Math.round(effectivePriceAdult * 0.7);
+  const totalPrice = tour
+    ? (effectivePriceAdult * adults) + (effectivePriceChild * children)
+    : 0;
+
+  const firstBookableSaleDate = hasActiveSale
+    ? (() => {
+        const candidate = saleStartIso && saleStartIso > minBookingDate ? saleStartIso : minBookingDate;
+        if (saleEndIso && candidate > saleEndIso) return null;
+        return candidate;
+      })()
+    : null;
+
+  const displayReviews = reviews;
+  const avgRating = tour ? parseFloat(tour.rating) : 0;
+
+  /* rating bar data */
+  const ratingBars = [5, 4, 3, 2, 1].map(star => ({
+    star,
+    count: displayReviews.filter(r => Math.round(r.rating || 5) === star).length,
+    pct: 0,
+  }));
+  const totalRev = displayReviews.length || 1;
+  ratingBars.forEach(b => { b.pct = Math.round((b.count / totalRev) * 100); });
 
   /* Tự động chọn sẵn ngày khởi hành hợp lệ đầu tiên khi tải xong tour để hiện ngay số chỗ trống */
   useEffect(() => {
@@ -551,12 +591,16 @@ function TourDetailPage() {
             )}
             <h1 className="tdp-title">{tour.name}</h1>
 
-            {tour.is_priority_sale && tour.sale_percent > 0 && (
+            {hasActiveSale && (
               <div className="tdp-flash-sale-banner">
                 <span className="tdp-flash-sale-icon">⚡</span>
                 <div className="tdp-flash-sale-info">
-                  <strong>Ưu đãi Flash Sale chốt đoàn: Giảm ngay {tour.sale_percent}%</strong>
-                  <span>Số lượng chỗ ưu đãi có hạn – Đặt ngay hôm nay để nhận mức giá tốt nhất!</span>
+                  <strong>Ưu đãi Flash Sale chốt đoàn: Giảm ngay {salePercent}%</strong>
+                  <span>
+                    {saleEndDisplay
+                      ? <>Áp dụng cho ngày khởi hành từ <strong>{saleStartDisplay}</strong> đến <strong>{saleEndDisplay}</strong> – Đặt sớm để nhận mức giá ưu đãi!</>
+                      : <>Áp dụng cho ngày khởi hành từ <strong>{saleStartDisplay}</strong> – Số lượng chỗ ưu đãi có hạn!</>}
+                  </span>
                 </div>
               </div>
             )}
@@ -912,24 +956,47 @@ function TourDetailPage() {
         {/* ════ RIGHT COLUMN – Booking widget ════ */}
         <aside className="tdp-booking-widget" id="tdp-booking-widget">
           <div className="tdp-widget-header">
-            <div className="tdp-widget-price-label">Giá từ</div>
-            {tour.is_priority_sale && tour.sale_percent > 0 ? (
+            <div className="tdp-widget-price-label">
+              {hasActiveSale && !isSaleApplicableForDate && dateLabel
+                ? `Giá ngày ${dateLabel}`
+                : 'Giá từ'}
+            </div>
+            {hasActiveSale && isSaleApplicableForDate ? (
               <div className="tdp-widget-sale-block">
                 <div className="tdp-widget-original-price">
-                  <span>{fmt(tour.price_adult)}</span>
-                  <span className="tdp-widget-sale-badge">⚡ SALE {tour.sale_percent}%</span>
+                  <span className="tdp-widget-original-amount">{fmt(originalPriceAdult)}</span>
+                  <span className="tdp-widget-sale-badge">⚡ SALE {salePercent}%</span>
                 </div>
                 <div className="tdp-widget-price sale-price-highlight">
-                  {fmt(effectivePriceAdult)} <span>/ người lớn</span>
+                  {fmt(discountedPriceAdult)} <span>/ người lớn</span>
                 </div>
               </div>
             ) : (
               <div className="tdp-widget-price">
-                {fmt(tour.price_adult)} <span>/ người lớn</span>
+                {fmt(originalPriceAdult)} <span>/ người lớn</span>
               </div>
             )}
             {tour.promo && (
               <span className="tdp-widget-promo">🏷️ {tour.promo}</span>
+            )}
+            {hasActiveSale && (
+              <div className={`tdp-widget-sale-period ${!isSaleApplicableForDate ? 'tdp-widget-sale-period--outside' : ''}`}>
+                <div className="tdp-widget-sale-period-main">
+                  <span>📅</span>
+                  <span>
+                    {saleEndDisplay ? (
+                      <>Sale từ <strong>{saleStartDisplay}</strong> đến <strong>{saleEndDisplay}</strong></>
+                    ) : (
+                      <>Sale từ <strong>{saleStartDisplay}</strong> (đến khi đủ khách)</>
+                    )}
+                  </span>
+                </div>
+                {!isSaleApplicableForDate && dateLabel && (
+                  <div className="tdp-widget-sale-period-note">
+                    ℹ️ Ngày {dateLabel} ngoài khung Sale — áp dụng giá gốc ({fmt(originalPriceAdult)}).
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
@@ -946,6 +1013,15 @@ function TourDetailPage() {
                 max={maxBookingDate}
                 onChange={e => setDate(e.target.value)}
               />
+              {hasActiveSale && !isSaleApplicableForDate && firstBookableSaleDate && (
+                <button
+                  type="button"
+                  className="tdp-sale-date-jump"
+                  onClick={() => setDate(firstBookableSaleDate)}
+                >
+                  ⚡ Chọn ngày {formatIsoToVN(firstBookableSaleDate)} để nhận giảm {salePercent}%
+                </button>
+              )}
               {isPastTodayDeparture && (
                 <div style={{ fontSize: 11.5, color: '#d97706', marginTop: 5, fontWeight: 500, lineHeight: 1.4 }}>
                   ⏰ Đã qua giờ khởi hành hôm nay ({depTimeStr}). Hệ thống nhận đặt chỗ từ ngày mai.
@@ -1017,6 +1093,13 @@ function TourDetailPage() {
 
             {/* Price summary */}
             <div className="tdp-price-summary">
+              {hasActiveSale && (
+                <div className={`tdp-price-sale-tag ${isSaleApplicableForDate ? 'applied' : 'regular'}`}>
+                  {isSaleApplicableForDate
+                    ? `⚡ Đã áp dụng giá Flash Sale -${salePercent}% cho ngày ${dateLabel}`
+                    : `ℹ️ Ngày ${dateLabel} áp dụng giá gốc (ngoài khung Sale ${saleEndDisplay ? `${saleStartDisplay} – ${saleEndDisplay}` : `từ ${saleStartDisplay}`})`}
+                </div>
+              )}
               {adults > 0 && (
                 <div className="tdp-price-row">
                   <span>Người lớn × {adults}</span>
@@ -1026,7 +1109,7 @@ function TourDetailPage() {
               {children > 0 && (
                 <div className="tdp-price-row">
                   <span>Trẻ em × {children}</span>
-                  <span>{fmt(effectivePriceAdult * 0.7 * children)}</span>
+                  <span>{fmt(effectivePriceChild * children)}</span>
                 </div>
               )}
               <div className="tdp-price-row tdp-price-row--total">
@@ -1153,10 +1236,17 @@ function TourDetailPage() {
               <div className="bm-tour-info">
                 <div className="bm-tour-name">{tour.name}</div>
                 <div className="bm-tour-meta">
-                  <span>📅 {date}</span>
+                  <span>📅 {dateLabel || date}</span>
                   <span>👥 {adults} NL{children > 0 ? ` + ${children} TE` : ''}</span>
                 </div>
-                <div className="bm-tour-price">Tổng: <strong>{fmt(totalPrice)}</strong></div>
+                <div className="bm-tour-price">
+                  Tổng: <strong>{fmt(totalPrice)}</strong>
+                  {isSaleApplicableForDate && (
+                    <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, color: '#dc2626', background: '#fee2e2', padding: '1px 6px', borderRadius: 4 }}>
+                      ⚡ Đã giảm {salePercent}%
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
 

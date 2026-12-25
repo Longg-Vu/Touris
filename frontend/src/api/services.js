@@ -54,8 +54,11 @@ export const adminTourAPI = {
   alertSale: (id, data = {}) => api.post(`/tours/admin/tours/${id}/alert-sale/`, data),
   clearPrioritySale: (id) => api.post(`/tours/admin/tours/${id}/clear-priority/`),
   togglePrioritySale: (id) => api.post(`/tours/admin/tours/${id}/toggle-priority/`),
-  activateSale: (id, percent = 20, saleTargetDate = undefined) => {
+  activateSale: (id, percent = 20, saleTargetDate = undefined, saleStartDate = undefined) => {
     const payload = { sale_percent: percent };
+    if (saleStartDate !== undefined) {
+      payload.sale_start_date = saleStartDate;
+    }
     if (saleTargetDate !== undefined) {
       payload.sale_target_date = saleTargetDate;
     }

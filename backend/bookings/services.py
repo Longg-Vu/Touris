@@ -334,13 +334,14 @@ _last_sale_sync = 0.0
 
 def clear_tour_sale_state(tour):
     """
-    Tắt cờ ưu tiên đẩy Sale gấp, đặt sale_percent=0, xoá sale_target_date & last_sale_alert_at,
+    Tắt cờ ưu tiên đẩy Sale gấp, đặt sale_percent=0, xoá sale_start_date, sale_target_date & last_sale_alert_at,
     dọn nhãn promo tự sinh và đánh dấu đã đọc các cảnh báo thiếu khách (sale_shortage) chưa đọc.
     """
     from tours.models import SaleAlert
 
     tour.is_priority_sale = False
     tour.sale_percent = 0
+    tour.sale_start_date = None
     tour.sale_target_date = None
     tour.last_sale_alert_at = None
     if tour.promo and ('Ưu đãi chốt đoàn' in tour.promo or 'Giảm' in tour.promo):
@@ -348,6 +349,7 @@ def clear_tour_sale_state(tour):
     tour.save(update_fields=[
         'is_priority_sale',
         'sale_percent',
+        'sale_start_date',
         'sale_target_date',
         'last_sale_alert_at',
         'promo',

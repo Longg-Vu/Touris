@@ -303,6 +303,9 @@ function DashboardPage() {
                         {t.sale_percent > 0 && (
                           <div style={{ fontSize: '0.74rem', fontWeight: 700, color: '#dc2626', marginTop: 2 }}>
                             ⚡ Đang bật Flash Sale -{t.sale_percent}%
+                            {t.sale_start_date_display && t.sale_target_date_display
+                              ? ` (${t.sale_start_date_display} – ${t.sale_target_date_display})`
+                              : ''}
                           </div>
                         )}
                         {t.sale_target_date_display && (

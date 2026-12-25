@@ -11,6 +11,7 @@ Luồng:
 """
 
 import re
+from django.utils import timezone
 from rest_framework import serializers
 from .models import Tour, Destination, Category, SaleAlert, Favorite
 
@@ -73,6 +74,8 @@ class TourListSerializer(serializers.ModelSerializer):
     rating = serializers.DecimalField(max_digits=3, decimal_places=1)
     sale_price = serializers.SerializerMethodField(read_only=True)
     promo = serializers.SerializerMethodField(read_only=True)
+    sale_start_date_display = serializers.SerializerMethodField(read_only=True)
+    sale_target_date_display = serializers.SerializerMethodField(read_only=True)
 
     def get_sale_price(self, obj):
         if (obj.is_priority_sale or (obj.sale_percent or 0) > 0) and (obj.sale_percent or 0) > 0:
@@ -81,6 +84,12 @@ class TourListSerializer(serializers.ModelSerializer):
 
     def get_promo(self, obj):
         return sanitize_promo_for_sale(obj.promo, obj.sale_percent)
+
+    def get_sale_start_date_display(self, obj):
+        return obj.sale_start_date.strftime('%d/%m/%Y') if obj.sale_start_date else None
+
+    def get_sale_target_date_display(self, obj):
+        return obj.sale_target_date.strftime('%d/%m/%Y') if obj.sale_target_date else None
 
     class Meta:
         model = Tour
@@ -101,7 +110,10 @@ class TourListSerializer(serializers.ModelSerializer):
             'is_featured',
             'is_priority_sale',
             'sale_percent',
+            'sale_start_date',
+            'sale_start_date_display',
             'sale_target_date',
+            'sale_target_date_display',
         ]
 
 
@@ -117,6 +129,8 @@ class TourDetailSerializer(serializers.ModelSerializer):
     guide = serializers.SerializerMethodField(read_only=True)
     sale_price = serializers.SerializerMethodField(read_only=True)
     promo = serializers.SerializerMethodField(read_only=True)
+    sale_start_date_display = serializers.SerializerMethodField(read_only=True)
+    sale_target_date_display = serializers.SerializerMethodField(read_only=True)
 
     def get_sale_price(self, obj):
         if (obj.is_priority_sale or (obj.sale_percent or 0) > 0) and (obj.sale_percent or 0) > 0:
@@ -125,6 +139,12 @@ class TourDetailSerializer(serializers.ModelSerializer):
 
     def get_promo(self, obj):
         return sanitize_promo_for_sale(obj.promo, obj.sale_percent)
+
+    def get_sale_start_date_display(self, obj):
+        return obj.sale_start_date.strftime('%d/%m/%Y') if obj.sale_start_date else None
+
+    def get_sale_target_date_display(self, obj):
+        return obj.sale_target_date.strftime('%d/%m/%Y') if obj.sale_target_date else None
 
     def get_guide(self, obj):
         if not obj.guide:
@@ -161,7 +181,10 @@ class TourDetailSerializer(serializers.ModelSerializer):
             'is_featured',
             'is_priority_sale',
             'sale_percent',
+            'sale_start_date',
+            'sale_start_date_display',
             'sale_target_date',
+            'sale_target_date_display',
             'created_at',
             'updated_at',
         ]
@@ -195,7 +218,11 @@ class AdminTourSerializer(serializers.ModelSerializer):
     completed_customer_names    = serializers.SerializerMethodField(read_only=True)
     completed_customers_more    = serializers.SerializerMethodField(read_only=True)
     sale_price                  = serializers.SerializerMethodField(read_only=True)
+    sale_start_date_display     = serializers.SerializerMethodField(read_only=True)
     sale_target_date_display    = serializers.SerializerMethodField(read_only=True)
+
+    def get_sale_start_date_display(self, obj):
+        return obj.sale_start_date.strftime('%d/%m/%Y') if obj.sale_start_date else None
 
     def get_sale_target_date_display(self, obj):
         return obj.sale_target_date.strftime('%d/%m/%Y') if obj.sale_target_date else None
@@ -249,6 +276,8 @@ class AdminTourSerializer(serializers.ModelSerializer):
             'is_active',
             'is_priority_sale',
             'sale_percent',
+            'sale_start_date',
+            'sale_start_date_display',
             'sale_target_date',
             'sale_target_date_display',
             'last_sale_alert_at',
@@ -285,10 +314,28 @@ class AdminTourSerializer(serializers.ModelSerializer):
                 attrs['is_priority_sale'] = True
                 if not attrs.get('promo'):
                     attrs['promo'] = f'Giảm {sale_pct}%'
+                eff_start = attrs['sale_start_date'] if 'sale_start_date' in attrs else getattr(self.instance, 'sale_start_date', None)
+                eff_end = attrs['sale_target_date'] if 'sale_target_date' in attrs else getattr(self.instance, 'sale_target_date', None)
+                if eff_start is None:
+                    today = timezone.localdate()
+                    eff_start = min(today, eff_end) if eff_end else today
+                    attrs['sale_start_date'] = eff_start
+                if eff_start and eff_end and eff_start > eff_end:
+                    raise serializers.ValidationError({
+                        'sale_target_date': 'Ngày kết thúc Sale không được sớm hơn ngày bắt đầu Sale.'
+                    })
             elif sale_pct == 0 and 'is_priority_sale' not in attrs:
                 attrs['is_priority_sale'] = False
+                attrs['sale_start_date'] = None
                 attrs['sale_target_date'] = None
                 attrs['last_sale_alert_at'] = None
+        else:
+            eff_start = attrs['sale_start_date'] if 'sale_start_date' in attrs else getattr(self.instance, 'sale_start_date', None)
+            eff_end = attrs['sale_target_date'] if 'sale_target_date' in attrs else getattr(self.instance, 'sale_target_date', None)
+            if eff_start and eff_end and eff_start > eff_end:
+                raise serializers.ValidationError({
+                    'sale_target_date': 'Ngày kết thúc Sale không được sớm hơn ngày bắt đầu Sale.'
+                })
         return attrs
 
     def get_guide_name(self, obj):

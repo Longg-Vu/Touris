@@ -219,12 +219,9 @@ class BookingCreateSerializer(serializers.ModelSerializer):
                     'detail': f'Rất tiếc, tour ngày {date_label} chỉ còn {remaining_seats} chỗ trống (đã nhận {current_booked}/{max_capacity} khách), không đủ cho {requested_guests} khách bạn chọn.'
                 })
 
-            # Tính giá tại thời điểm đặt (snapshot - áp dụng giá Sale nếu tour đang ưu đãi)
-            price_adult = (
-                locked_tour.final_price
-                if (hasattr(locked_tour, 'final_price') and (locked_tour.is_priority_sale or (locked_tour.sale_percent or 0) > 0) and (locked_tour.sale_percent or 0) > 0)
-                else locked_tour.price_adult
-            )
+            # Tính giá tại thời điểm đặt theo đúng ngày khởi hành (travel_date):
+            # Chỉ áp dụng giá Flash Sale khi travel_date nằm trong khoảng [sale_start_date, sale_target_date]
+            price_adult = locked_tour.get_price_adult_for_date(travel_date)
             price_child = round(float(price_adult) * 0.7)  # trẻ em = 70% giá người lớn
             total_price = price_adult * num_adults + price_child * num_children
 

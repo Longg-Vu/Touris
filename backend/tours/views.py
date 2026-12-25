@@ -209,6 +209,13 @@ class TourViewSet(viewsets.ReadOnlyModelViewSet):
 
         data = get_availability(tour, travel_date)
         data['full_dates'] = get_full_dates(tour)
+        sale_applied = tour.is_sale_applicable_on(travel_date)
+        data['is_sale_applied'] = sale_applied
+        data['sale_percent'] = tour.sale_percent if sale_applied else 0
+        data['effective_price_adult'] = float(tour.get_price_adult_for_date(travel_date))
+        data['original_price_adult'] = float(tour.price_adult)
+        data['sale_start_date'] = tour.sale_start_date.isoformat() if tour.sale_start_date else None
+        data['sale_target_date'] = tour.sale_target_date.isoformat() if tour.sale_target_date else None
         return Response(data)
 
     @action(detail=False, methods=['get', 'post'], url_path='by-ids')
@@ -643,6 +650,8 @@ class AdminTourViewSet(viewsets.ModelViewSet):
                 'is_priority_sale': tour.is_priority_sale,
                 'sale_percent': tour.sale_percent,
                 'sale_price': tour.final_price,
+                'sale_start_date': tour.sale_start_date.isoformat() if tour.sale_start_date else None,
+                'sale_start_date_display': tour.sale_start_date.strftime('%d/%m/%Y') if tour.sale_start_date else None,
                 'sale_target_date': tour.sale_target_date.isoformat() if tour.sale_target_date else None,
                 'sale_target_date_display': tour.sale_target_date.strftime('%d/%m/%Y') if tour.sale_target_date else None,
                 'last_sale_alert_at': tour.last_sale_alert_at.isoformat() if tour.last_sale_alert_at else None,
@@ -754,16 +763,21 @@ class AdminTourViewSet(viewsets.ModelViewSet):
             shortage_count=shortage,
         )
 
+        today_local = timezone.localdate()
         tour.is_priority_sale = True
+        if not tour.sale_start_date or tour.sale_start_date > sale_target_date:
+            tour.sale_start_date = min(today_local, sale_target_date)
         tour.sale_target_date = sale_target_date
         tour.last_sale_alert_at = now
-        tour.save(update_fields=['is_priority_sale', 'sale_target_date', 'last_sale_alert_at', 'updated_at'])
+        tour.save(update_fields=['is_priority_sale', 'sale_start_date', 'sale_target_date', 'last_sale_alert_at', 'updated_at'])
 
         return Response({
             'success': True,
             'message': f"Đã gửi cảnh báo{date_suffix} đến phòng Sale lúc {local_now.strftime('%H:%M')}!",
             'last_sale_alert_at': now.isoformat(),
             'last_sale_alert_display': local_now.strftime('%H:%M %d/%m/%Y'),
+            'sale_start_date': tour.sale_start_date.isoformat() if tour.sale_start_date else None,
+            'sale_start_date_display': tour.sale_start_date.strftime('%d/%m/%Y') if tour.sale_start_date else None,
             'sale_target_date': sale_target_date.isoformat(),
             'sale_target_date_display': sale_target_date.strftime('%d/%m/%Y'),
             'is_priority_sale': True,
@@ -785,6 +799,8 @@ class AdminTourViewSet(viewsets.ModelViewSet):
             'message': 'Đã gỡ cờ ưu tiên Sale.',
             'is_priority_sale': False,
             'sale_percent': 0,
+            'sale_start_date': None,
+            'sale_start_date_display': None,
             'sale_target_date': None,
             'sale_target_date_display': None,
             'last_sale_alert_at': None,
@@ -796,12 +812,14 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         """
         POST /api/tours/admin/tours/{id}/activate-sale/
         Admin kích hoạt chương trình Flash Sale kích cầu chốt đoàn.
-        Nhận: { sale_percent: 20, sale_target_date?: "YYYY-MM-DD" | "" }
+        Nhận: { sale_percent: 20, sale_start_date?: "YYYY-MM-DD", sale_target_date?: "YYYY-MM-DD" | "" }
+        Giá Sale CHỈ áp dụng cho các đơn có ngày khởi hành nằm trong [sale_start_date, sale_target_date].
         """
         from datetime import datetime
         from bookings.services import get_upcoming_departures_summary
 
         tour = self.get_object()
+        today_local = timezone.localdate()
         raw_percent = request.data.get('sale_percent', 20)
         try:
             percent = int(raw_percent)
@@ -810,7 +828,9 @@ class AdminTourViewSet(viewsets.ModelViewSet):
         except (TypeError, ValueError):
             percent = 20
 
-        update_fields = ['is_priority_sale', 'sale_percent', 'sale_target_date', 'promo', 'updated_at']
+        update_fields = ['is_priority_sale', 'sale_percent', 'sale_start_date', 'sale_target_date', 'promo', 'updated_at']
+
+        # 1. Xử lý ngày kết thúc Sale (sale_target_date)
         if 'sale_target_date' in request.data:
             raw_date = str(request.data.get('sale_target_date') or '').strip()
             if raw_date:
@@ -821,7 +841,7 @@ class AdminTourViewSet(viewsets.ModelViewSet):
                         {'error': 'Ngày kết thúc Flash Sale không hợp lệ (định dạng YYYY-MM-DD).'},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-                if parsed_date < timezone.localdate():
+                if parsed_date < today_local:
                     return Response(
                         {'error': 'Ngày kết thúc Flash Sale không được nằm trong quá khứ.'},
                         status=status.HTTP_400_BAD_REQUEST,
@@ -837,14 +857,43 @@ class AdminTourViewSet(viewsets.ModelViewSet):
             if primary_date:
                 tour.sale_target_date = datetime.strptime(primary_date, '%Y-%m-%d').date()
 
+        # 2. Xử lý ngày bắt đầu Sale (sale_start_date)
+        if 'sale_start_date' in request.data:
+            raw_start = str(request.data.get('sale_start_date') or '').strip()
+            if raw_start:
+                try:
+                    parsed_start = datetime.strptime(raw_start, '%Y-%m-%d').date()
+                except ValueError:
+                    return Response(
+                        {'error': 'Ngày bắt đầu Flash Sale không hợp lệ (định dạng YYYY-MM-DD).'},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                tour.sale_start_date = parsed_start
+            else:
+                tour.sale_start_date = min(today_local, tour.sale_target_date) if tour.sale_target_date else today_local
+        elif not tour.sale_start_date:
+            tour.sale_start_date = min(today_local, tour.sale_target_date) if tour.sale_target_date else today_local
+
+        if tour.sale_start_date and tour.sale_target_date and tour.sale_start_date > tour.sale_target_date:
+            return Response(
+                {'error': 'Ngày bắt đầu Flash Sale không được sau ngày kết thúc Flash Sale.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         tour.is_priority_sale = True
         tour.sale_percent = percent
         if not tour.promo or 'Ưu đãi' in tour.promo or 'Giảm' in tour.promo:
             tour.promo = f"Ưu đãi chốt đoàn - Giảm {percent}%"
         tour.save(update_fields=update_fields)
 
+        start_display = tour.sale_start_date.strftime('%d/%m/%Y') if tour.sale_start_date else None
         target_display = tour.sale_target_date.strftime('%d/%m/%Y') if tour.sale_target_date else None
-        expiry_note = f" (tự tắt sau {target_display} hoặc khi đủ khách)" if target_display else ""
+        if start_display and target_display:
+            expiry_note = f" (áp dụng chuyến đi từ {start_display} đến {target_display}, tự tắt sau hạn hoặc khi đủ khách)"
+        elif start_display:
+            expiry_note = f" (áp dụng từ ngày {start_display})"
+        else:
+            expiry_note = ""
 
         return Response({
             'success': True,
@@ -853,6 +902,8 @@ class AdminTourViewSet(viewsets.ModelViewSet):
             'sale_percent': tour.sale_percent,
             'price_adult': tour.price_adult,
             'sale_price': tour.final_price,
+            'sale_start_date': tour.sale_start_date.isoformat() if tour.sale_start_date else None,
+            'sale_start_date_display': start_display,
             'sale_target_date': tour.sale_target_date.isoformat() if tour.sale_target_date else None,
             'sale_target_date_display': target_display,
             'promo': tour.promo,
@@ -877,6 +928,8 @@ class AdminTourViewSet(viewsets.ModelViewSet):
             'sale_percent': 0,
             'price_adult': tour.price_adult,
             'sale_price': tour.price_adult,
+            'sale_start_date': None,
+            'sale_start_date_display': None,
             'sale_target_date': None,
             'sale_target_date_display': None,
             'last_sale_alert_at': None,
@@ -903,12 +956,17 @@ class AdminTourViewSet(viewsets.ModelViewSet):
                 primary_date = get_upcoming_departures_summary(tour)['primary']['date']
                 if primary_date:
                     tour.sale_target_date = datetime.strptime(primary_date, '%Y-%m-%d').date()
-            tour.save(update_fields=['is_priority_sale', 'sale_target_date', 'updated_at'])
+            if not tour.sale_start_date:
+                today_local = timezone.localdate()
+                tour.sale_start_date = min(today_local, tour.sale_target_date) if tour.sale_target_date else today_local
+            tour.save(update_fields=['is_priority_sale', 'sale_start_date', 'sale_target_date', 'updated_at'])
 
         return Response({
             'id': tour.pk,
             'is_priority_sale': tour.is_priority_sale,
             'sale_percent': tour.sale_percent,
+            'sale_start_date': tour.sale_start_date.isoformat() if tour.sale_start_date else None,
+            'sale_start_date_display': tour.sale_start_date.strftime('%d/%m/%Y') if tour.sale_start_date else None,
             'sale_target_date': tour.sale_target_date.isoformat() if tour.sale_target_date else None,
             'sale_target_date_display': tour.sale_target_date.strftime('%d/%m/%Y') if tour.sale_target_date else None,
             'message': f"Tour đã {'gắn cờ cần Sale gấp' if tour.is_priority_sale else 'gỡ cờ ưu tiên Sale'}.",
