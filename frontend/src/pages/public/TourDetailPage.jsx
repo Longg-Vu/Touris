@@ -1292,7 +1292,7 @@ function TourDetailPage() {
                     color: '#1e40af',
                     lineHeight: 1.5
                   }}>
-                    ✨ <strong>Khách vãng lai:</strong> Bạn không cần đăng ký tài khoản trước. Khi đặt tour, hệ thống sẽ tự động gửi email xác nhận và cấp <strong>mật khẩu tài khoản</strong> để bạn đăng nhập lần sau!
+                    ✨ <strong>Khách vãng lai:</strong> Bạn có thể đặt tour ngay. Nếu hệ thống tạo tài khoản cho bạn, email xác nhận sẽ kèm mật khẩu để đăng nhập.
                   </div>
                 )}
 
@@ -1361,7 +1361,7 @@ function TourDetailPage() {
                     )}
                   </div>
                   <div className="bm-field bm-field--full">
-                    <label className="bm-label" htmlFor="bm-contact-email">Email liên hệ (nhận mật khẩu & mã vé) *</label>
+                    <label className="bm-label" htmlFor="bm-contact-email">Email liên hệ *</label>
                     <input
                       id="bm-contact-email"
                       type="email"
@@ -1386,7 +1386,7 @@ function TourDetailPage() {
                       <span className="bm-field-error">⚠️ {fieldErrors.contact_email}</span>
                     ) : (
                       <span style={{ fontSize: 11, color: '#64748b', marginTop: 2, display: 'block' }}>
-                        {!user ? '📧 Chúng tôi sẽ gửi thông tin đơn tour và mật khẩu đăng nhập tài khoản vào email này.' : '📧 Email nhận thông báo xác nhận đơn đặt tour.'}
+                        📧 Email nhận xác nhận đơn đặt tour.
                       </span>
                     )}
                   </div>
@@ -1723,14 +1723,14 @@ function TourDetailPage() {
                   marginBottom: 18
                 }}>
                   <div style={{ marginBottom: 6 }}>
-                    📧 Thông tin đơn đặt tour đã được gửi tới <strong>{contactEmail}</strong>.
+                    📧 Email liên hệ của đơn đặt tour: <strong>{contactEmail}</strong>.
                   </div>
                   <div>
                     📞 Chuyên viên tư vấn sẽ hỗ trợ qua SĐT <strong>{contactPhone}</strong> hoặc Hotline <strong>1900 6868</strong>.
                   </div>
                   {!user && (
                     <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed #93c5fd', color: '#047857' }}>
-                      🔑 Kiểm tra email <strong>{contactEmail}</strong> để đặt mật khẩu hoặc xác nhận đơn cần thêm vào tài khoản.
+                      🔑 Kiểm tra email để nhận mật khẩu được cấp hoặc xác nhận thêm đơn vào tài khoản hiện có.
                     </div>
                   )}
                 </div>
@@ -1795,10 +1795,10 @@ function TourDetailPage() {
                 <h3>Thanh toán thành công!</h3>
                 <p>Mã đặt tour của bạn: <strong>#{bookingResult?.id}</strong> {bookingResult?.booking_code ? `(${bookingResult.booking_code})` : ''}</p>
                 <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 8, padding: 14, margin: '14px 0', fontSize: 13, color: '#334155', textAlign: 'left', lineHeight: 1.6 }}>
-                  <div>📧 Chúng tôi đã gửi email xác nhận đặt tour đến: <strong>{contactEmail}</strong></div>
+                  <div>📧 Email liên hệ của đơn đặt tour: <strong>{contactEmail}</strong></div>
                   {!user && (
                     <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed #cbd5e1', color: '#047857' }}>
-                      🔑 Kiểm tra email <strong>{contactEmail}</strong> để đặt mật khẩu hoặc xác nhận đơn cần thêm vào tài khoản.
+                      🔑 Kiểm tra email để nhận mật khẩu được cấp hoặc xác nhận thêm đơn vào tài khoản hiện có.
                     </div>
                   )}
                 </div>

@@ -1,6 +1,6 @@
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.contrib.auth.views import PasswordResetConfirmView
+from django.contrib.auth.views import INTERNAL_RESET_SESSION_TOKEN, PasswordResetConfirmView
 from django.core import signing
 from django.db import transaction
 from django.shortcuts import redirect, render
@@ -18,11 +18,24 @@ class AccountPasswordView(PasswordResetConfirmView):
         user = super().get_user(uidb64)
         return user if user and user.is_active else None
 
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        if not context['validlink']:
+            context['title'] = 'Liên kết đặt mật khẩu không hợp lệ'
+        return context
+
     def get_success_url(self):
         return f'{settings.FRONTEND_URL}/login'
 
     @transaction.atomic
     def form_valid(self, form):
+        user = get_user_model().objects.select_for_update().filter(pk=self.user.pk, is_active=True).first()
+        token = self.request.session.get(INTERNAL_RESET_SESSION_TOKEN)
+        if user is None or not self.token_generator.check_token(user, token):
+            self.validlink = False
+            return self.render_to_response(self.get_context_data())
+
+        self.user = form.user = user
         new_guest = not self.user.has_usable_password() and not self.user.is_staff and not self.user.is_superuser
         response = super().form_valid(form)
         if new_guest:

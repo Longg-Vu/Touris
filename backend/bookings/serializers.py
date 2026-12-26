@@ -7,9 +7,10 @@ Chuyển đổi Booking object ↔ JSON để giao tiếp với frontend.
 import logging
 import re
 import unicodedata
+from functools import partial
 from rest_framework import serializers
 from django.conf import settings
-from accounts.guest_access import get_guest_account, guest_account_email
+from accounts.guest_access import get_guest_account, guest_account_email, send_guest_booking_email
 from .models import Booking, ConsultationRequest, PaymentTransaction
 from tours.models import Tour
 
@@ -270,11 +271,15 @@ class BookingCreateSerializer(serializers.ModelSerializer):
         if not booking.contact_email:
             return
 
+        send_guest_booking_email(
+            guest_account, booking.contact_email, partial(self.booking_confirmation_email, booking),
+        )
+
+    def booking_confirmation_email(self, booking, account_section_text, account_section_html):
         from django.conf import settings
         from django.core.mail import EmailMultiAlternatives
 
         price_fmt = f"{int(booking.total_price):,} ₫".replace(',', '.')
-        account_section_text, account_section_html = guest_account_email(guest_account, booking.contact_email)
 
         html_content = f"""
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px; background: #ffffff;">
@@ -341,7 +346,7 @@ Website: {settings.FRONTEND_URL}
         from_addr = f"Tourism System <{settings.EMAIL_HOST_USER}>" if getattr(settings, 'EMAIL_HOST_USER', None) else getattr(settings, 'DEFAULT_FROM_EMAIL', 'no-reply@tourism.vn')
         msg = EmailMultiAlternatives(subject, plain_body, from_addr, [booking.contact_email])
         msg.attach_alternative(html_content, "text/html")
-        msg.send(fail_silently=False)
+        return msg
 
 
 def _serialize_latest_transaction(booking):

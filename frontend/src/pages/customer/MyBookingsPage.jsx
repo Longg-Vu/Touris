@@ -197,7 +197,7 @@ export default function MyBookingsPage() {
             <p style={{ margin: '0 auto 22px', fontSize: 14.5, color: '#475569', lineHeight: 1.65, maxWidth: 520 }}>
               Để bảo mật thông tin cá nhân và vé điện tử, mỗi tài khoản có danh sách đơn đặt riêng biệt.
               <br />
-              Nếu vừa đặt tour với tư cách khách vãng lai, hãy mở email xác nhận để đặt mật khẩu hoặc thêm đơn vào tài khoản.
+              Nếu vừa đặt tour với tư cách khách vãng lai, hãy mở email xác nhận để xem thông tin đăng nhập hoặc thêm đơn vào tài khoản hiện có.
             </p>
             <div style={{ display: 'flex', justifyContent: 'center', gap: 12, flexWrap: 'wrap' }}>
               <button
