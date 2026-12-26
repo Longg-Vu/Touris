@@ -271,11 +271,7 @@ function UserFormModal({ user, onClose, onSaved }) {
                 <div className="aup-reset-pwd-box" style={{ flexDirection: 'column', alignItems: 'stretch', gap: '0.75rem' }}>
                   <div className="aup-reset-pwd-info">
                     <strong>🔐 Đặt mật khẩu trực tiếp (không cần Gmail — tiện cho HDV)</strong>
-                    <span>
-                      {user.has_usable_password === false
-                        ? '⚠️ Tài khoản này hiện CHƯA có mật khẩu đăng nhập.'
-                        : 'Nhập mật khẩu mới hoặc bấm tạo ngẫu nhiên để cấp ngay cho nhân viên/HDV.'}
-                    </span>
+                    <span>Nhập mật khẩu mới hoặc bấm tạo ngẫu nhiên để cấp ngay cho nhân viên/HDV.</span>
                   </div>
                   <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
                     <input
@@ -536,9 +532,6 @@ function ResetPasswordModal({ user, onClose, onSaved }) {
                   </div>
                   <div style={{ fontSize: '0.82rem', color: '#64748b' }}>
                     @{user.username}
-                    {user.has_usable_password === false && (
-                      <span style={{ marginLeft: 6, color: '#b45309', fontWeight: 600 }}>· ⚠️ Chưa có mật khẩu</span>
-                    )}
                   </div>
                 </div>
                 <div style={{ textAlign: 'right', fontSize: '0.82rem' }}>
@@ -1019,29 +1012,7 @@ function AdminUsersPage() {
                                 {fullName}
                                 {isSelf && <span style={{ marginLeft: 6, fontSize: '0.72rem', color: '#6366f1', fontWeight: 700 }}>(Bạn)</span>}
                               </span>
-                              <span className="aup-user-uname">
-                                @{u.username}
-                                {u.has_usable_password === false && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setResetModal(u)}
-                                    title="Tài khoản chưa có mật khẩu — bấm để cấp mật khẩu ngay"
-                                    style={{
-                                      marginLeft: 6,
-                                      fontSize: '0.68rem',
-                                      fontWeight: 700,
-                                      color: '#b45309',
-                                      background: '#fef3c7',
-                                      border: '1px solid #fde68a',
-                                      borderRadius: 4,
-                                      padding: '1px 5px',
-                                      cursor: 'pointer',
-                                    }}
-                                  >
-                                    ⚠️ Chưa có MK
-                                  </button>
-                                )}
-                              </span>
+                              <span className="aup-user-uname">@{u.username}</span>
                             </div>
                           </div>
                         </td>
